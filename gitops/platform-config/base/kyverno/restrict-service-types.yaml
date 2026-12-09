@@ -1,0 +1,26 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-service-types
+  annotations:
+    policies.kyverno.io/title: No NodePort / LoadBalancer in app namespaces
+    policies.kyverno.io/category: Network segmentation
+    policies.kyverno.io/description: >-
+      All north-south traffic goes WAF -> MetalLB VIP -> ingress controller.
+      An app exposing itself directly would bypass the WAF, rate limits and
+      access logs.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: clusterip-only
+      match:
+        any:
+          - resources:
+              kinds: [Service]
+              namespaces: [accounts, payments]
+      validate:
+        message: "Only ClusterIP services are allowed in application namespaces."
+        pattern:
+          spec:
+            =(type): ClusterIP

@@ -1,0 +1,25 @@
+---
+- name: Install keepalived
+  ansible.builtin.apt:
+    name: keepalived
+    state: present
+
+- name: Read VRRP auth secret from Vault
+  ansible.builtin.set_fact:
+    keepalived_auth_pass: >-
+      {{ lookup('community.hashi_vault.vault_kv2_get', keepalived_auth_secret_path,
+                engine_mount_point=vault_kv_mount, url=vault_addr, auth_method='jwt').secret.auth_pass }}
+  no_log: true
+
+- name: Keepalived config
+  ansible.builtin.template:
+    src: keepalived.conf.j2
+    dest: /etc/keepalived/keepalived.conf
+    mode: "0600"
+  notify: Restart keepalived
+
+- name: Keepalived running
+  ansible.builtin.systemd_service:
+    name: keepalived
+    state: started
+    enabled: true

@@ -1,0 +1,34 @@
+crds:
+  enabled: true
+  keep: true
+replicaCount: 2
+podDisruptionBudget:
+  enabled: true
+nodeSelector:
+  node-role.bank.io/system: "true"
+tolerations:
+  - key: node-role.bank.io/system
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+webhook:
+  replicaCount: 2
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+cainjector:
+  replicaCount: 2
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+prometheus:
+  servicemonitor:
+    enabled: true

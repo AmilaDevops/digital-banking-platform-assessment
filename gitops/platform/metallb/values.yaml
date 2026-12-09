@@ -1,0 +1,33 @@
+# MetalLB in BGP mode with the FRR-K8s backend: Service LoadBalancer IPs are
+# announced to the two ToR switches, with BFD for sub-second failover. ECMP
+# on the ToRs spreads traffic over every node that hosts an ingress pod.
+# Pools / peers / advertisements are in platform-config/overlays/<env>.
+frrk8s:
+  enabled: true
+
+speaker:
+  frr:
+    enabled: false   # FRR runs in the frr-k8s daemonset instead
+  # only system nodes run the ingress controller, so only they announce
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+controller:
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+prometheus:
+  serviceMonitor:
+    enabled: true
+  podMonitor:
+    enabled: true

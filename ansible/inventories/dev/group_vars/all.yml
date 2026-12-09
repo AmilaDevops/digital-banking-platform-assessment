@@ -1,0 +1,5 @@
+---
+patroni_synchronous_mode: false
+pgbackrest_repo1_retention_full: 2
+vault_seal_type: shamir # dev only - manual unseal, no cloud dependency
+argocd_target_revision: main

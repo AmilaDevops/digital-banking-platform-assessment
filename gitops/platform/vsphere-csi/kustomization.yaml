@@ -1,0 +1,27 @@
+# vSphere CSI driver. Upstream manifests are pulled from the GitLab mirror of
+# kubernetes-sigs/vsphere-csi-driver (pinned tag); the vCenter credentials
+# come from Vault through an ExternalSecret.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: vmware-system-csi
+resources:
+  - https://gitlab.bank.local/mirrors/vsphere-csi-driver/-/raw/v3.5.0/manifests/vanilla/vsphere-csi-driver.yaml
+  - csi-vsphere-config.yaml
+  - storageclasses.yaml
+patches:
+  # controller on the system pool only
+  - target:
+      kind: Deployment
+      name: vsphere-csi-controller
+    patch: |-
+      - op: add
+        path: /spec/template/spec/nodeSelector
+        value:
+          node-role.bank.io/system: "true"
+      - op: add
+        path: /spec/template/spec/tolerations/-
+        value:
+          key: node-role.bank.io/system
+          operator: Equal
+          value: "true"
+          effect: NoSchedule

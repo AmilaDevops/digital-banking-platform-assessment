@@ -1,0 +1,103 @@
+# F5 NGINX Ingress Controller (open source, nginx/kubernetes-ingress).
+#
+# Why this one: the community ingress-nginx project was retired in March 2026
+# and no longer gets security fixes, which rules it out for a bank. The F5
+# controller is actively maintained, is plain NGINX underneath (same engine and
+# skills as our SPA tier and the edge), and natively supports both things the
+# brief asks for at the ingress layer:
+#   - rate limiting   -> Policy CRD (per service, see the chart)
+#   - caching         -> proxy_cache zone defined here + per-route snippets
+# Envoy-based options (Contour, Envoy Gateway) have no HTTP cache; Traefik's
+# cache is Enterprise-only. Gateway API is the medium-term direction (NGINX
+# Gateway Fabric); the VirtualServer/Route split we use maps onto it cleanly.
+controller:
+  kind: deployment
+  replicaCount: 3
+  ingressClass:
+    name: nginx
+    setAsDefaultIngress: true
+  enableCustomResources: true
+  enableSnippets: true          # only the platform team can write snippets (Kyverno restricts it)
+  enableTLSPassthrough: false
+  enableLatencyMetrics: true
+  readOnlyRootFilesystem: true
+
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx-ingress
+
+  resources:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 2
+
+  # cache + temp dirs on emptyDir (root fs is read-only)
+  volumes:
+    - name: api-cache
+      emptyDir:
+        sizeLimit: 2Gi
+  volumeMounts:
+    - name: api-cache
+      mountPath: /var/cache/nginx/api
+
+  config:
+    entries:
+      server-tokens: "False"
+      ssl-protocols: "TLSv1.2 TLSv1.3"
+      hsts: "True"
+      hsts-max-age: "63072000"
+      hsts-include-subdomains: "True"
+      # Client IP comes from the WAF in front of us; trust its XFF only.
+      real-ip-header: "X-Forwarded-For"
+      set-real-ip-from: "10.10.10.0/28"
+      real-ip-recursive: "True"
+      proxy-connect-timeout: "5s"
+      proxy-read-timeout: "30s"
+      client-max-body-size: "1m"
+      keepalive: "64"
+      worker-connections: "16384"
+      log-format-escaping: "json"
+      log-format: >-
+        {"ts":"$time_iso8601","client":"$remote_addr","host":"$host","method":"$request_method",
+        "uri":"$request_uri","status":$status,"bytes":$body_bytes_sent,"rt":$request_time,
+        "upstream":"$upstream_addr","urt":"$upstream_response_time","cache":"$upstream_cache_status",
+        "req_id":"$request_id","ua":"$http_user_agent"}
+      # Shared response cache used by the routes that opt in (public GETs only).
+      http-snippets: |
+        proxy_cache_path /var/cache/nginx/api levels=1:2 keys_zone=api_cache:50m max_size=1500m inactive=10m use_temp_path=off;
+
+  service:
+    type: LoadBalancer
+    # Local keeps the client (WAF) IP and avoids an extra hop; MetalLB only
+    # announces the VIP from nodes that actually run an ingress pod.
+    externalTrafficPolicy: Local
+    annotations:
+      metallb.io/address-pool: ingress
+
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 60
+
+prometheus:
+  create: true
+  serviceMonitor:
+    create: true

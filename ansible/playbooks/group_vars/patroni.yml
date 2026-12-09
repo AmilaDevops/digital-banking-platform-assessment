@@ -1,0 +1,17 @@
+---
+_pg_peer_ips: "{{ groups['patroni'] | map('extract', hostvars, 'ansible_host') | list }}"
+_pg_lb_ips: "{{ groups['pg_lb'] | default([]) | map('extract', hostvars, 'ansible_host') | list }}"
+
+baseline_firewall_extra:
+  - comment: "postgres from app zone, LB, peers and DR"
+    ports: [5432]
+    src: "{{ pg_app_cidrs + _pg_lb_ips + _pg_peer_ips + (patroni_dr_replication_cidrs | default([])) }}"
+  - comment: "patroni REST from LB + peers"
+    ports: [8008]
+    src: "{{ _pg_lb_ips + _pg_peer_ips }}"
+  - comment: "etcd client + peer"
+    ports: [2379, 2380]
+    src: "{{ _pg_peer_ips }}"
+  - comment: "postgres_exporter from Prometheus"
+    ports: [9187]
+    src: "{{ baseline_node_exporter_allowed }}"

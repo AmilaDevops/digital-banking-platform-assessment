@@ -1,0 +1,7 @@
+---
+- name: HashiCorp Vault cluster
+  hosts: vault
+  gather_facts: true
+  serial: 1 # rolling - never restart two raft voters at once
+  roles:
+    - vault

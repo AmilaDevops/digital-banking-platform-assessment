@@ -1,0 +1,28 @@
+# Storage policies are defined in vCenter (SPBM) on top of the SAN datastores.
+# gold  = replicated SAN LUNs (array-level replication), used for anything stateful
+# silver = non-replicated, for caches / scratch
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: vsphere-gold
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: csi.vsphere.vmware.com
+parameters:
+  storagepolicyname: "dbp-gold-replicated"
+  csi.storage.k8s.io/fstype: xfs
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: vsphere-silver
+provisioner: csi.vsphere.vmware.com
+parameters:
+  storagepolicyname: "dbp-silver"
+  csi.storage.k8s.io/fstype: xfs
+reclaimPolicy: Delete
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer

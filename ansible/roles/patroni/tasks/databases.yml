@@ -1,0 +1,73 @@
+---
+# App roles are owners of their own database only. Credentials for the apps
+# are NOT static: Vault's database secrets engine issues short-lived users
+# that inherit from these group roles (see vault/policies + docs/security.md).
+
+- name: Group roles (NOLOGIN)
+  community.postgresql.postgresql_user:
+    name: "{{ item.owner }}"
+    role_attr_flags: NOLOGIN
+    login_host: 127.0.0.1
+    login_user: postgres
+    login_password: "{{ pg_secrets.superuser_password }}"
+    ssl_mode: require
+  loop: "{{ pg_databases }}"
+  no_log: true
+
+- name: Databases
+  community.postgresql.postgresql_db:
+    name: "{{ item.name }}"
+    owner: "{{ item.owner }}"
+    encoding: UTF8
+    login_host: 127.0.0.1
+    login_user: postgres
+    login_password: "{{ pg_secrets.superuser_password }}"
+    ssl_mode: require
+  loop: "{{ pg_databases }}"
+  no_log: true
+
+- name: Revoke PUBLIC connect
+  community.postgresql.postgresql_privs:
+    database: "{{ item.name }}"
+    type: database
+    privs: CONNECT
+    role: PUBLIC
+    state: absent
+    login_host: 127.0.0.1
+    login_user: postgres
+    login_password: "{{ pg_secrets.superuser_password }}"
+    ssl_mode: require
+  loop: "{{ pg_databases }}"
+  no_log: true
+
+- name: Vault's DB admin role (creates/revokes dynamic users)
+  community.postgresql.postgresql_user:
+    name: vault_admin
+    password: "{{ pg_secrets.vault_admin_password }}"
+    role_attr_flags: CREATEROLE,LOGIN
+    login_host: 127.0.0.1
+    login_user: postgres
+    login_password: "{{ pg_secrets.superuser_password }}"
+    ssl_mode: require
+  no_log: true
+
+- name: Monitoring role
+  community.postgresql.postgresql_user:
+    name: monitoring
+    password: "{{ pg_secrets.monitoring_password }}"
+    role_attr_flags: LOGIN
+    login_host: 127.0.0.1
+    login_user: postgres
+    login_password: "{{ pg_secrets.superuser_password }}"
+    ssl_mode: require
+  no_log: true
+
+- name: Monitoring role membership
+  community.postgresql.postgresql_membership:
+    groups: [pg_monitor]
+    target_roles: [monitoring]
+    login_host: 127.0.0.1
+    login_user: postgres
+    login_password: "{{ pg_secrets.superuser_password }}"
+    ssl_mode: require
+  no_log: true

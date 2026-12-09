@@ -1,0 +1,56 @@
+# {{ ansible_managed }}
+map $sent_http_content_type $spa_cache_control {
+  default                  "no-cache";
+  ~*text/html              "no-cache, no-store, must-revalidate";
+  ~*application/javascript "public, max-age=31536000, immutable";
+  ~*text/css               "public, max-age=31536000, immutable";
+  ~*font/                  "public, max-age=31536000, immutable";
+  ~*image/                 "public, max-age=2592000";
+}
+
+server {
+  listen 443 ssl;
+  http2 on;
+  server_name {{ spa_server_name }};
+
+  ssl_certificate     /etc/ssl/dbp/spa.crt;
+  ssl_certificate_key /etc/ssl/dbp/spa.key;
+
+  root {{ spa_root }}/current;
+  index index.html;
+
+  limit_req zone=spa_per_ip burst=60 nodelay;
+  limit_req_status 429;
+
+  # Security headers. The CSP only allows our own origin + the API host.
+  add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' {{ spa_api_upstream }}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header X-Frame-Options "DENY" always;
+  add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+  add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
+  add_header Cache-Control $spa_cache_control always;
+  add_header X-Request-Id $request_id always;
+
+  location = /healthz {
+    access_log off;
+    default_type text/plain;
+    return 200 "ok\n";
+  }
+
+  # Content-hashed assets: cache forever, never revalidate.
+  location /assets/ {
+    try_files $uri =404;
+    access_log off;
+  }
+
+  # SPA routing: unknown paths fall back to index.html (which is never cached,
+  # so a new deploy is picked up on the next navigation).
+  location / {
+    try_files $uri $uri/ /index.html;
+  }
+
+  location ~ /\. {
+    deny all;
+  }
+}

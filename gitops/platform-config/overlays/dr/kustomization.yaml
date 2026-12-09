@@ -1,0 +1,55 @@
+# DR (AKS): no MetalLB (Azure ILB instead), no on-prem VM scrape targets;
+# everything else - namespaces, default-deny, RBAC, Kyverno - is identical,
+# which is the point: the DR site runs under the same guard rails.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target: {group: metallb.io}
+    patch: |-
+      $patch: delete
+      apiVersion: metallb.io/v1beta1
+      kind: Any
+      metadata:
+        name: any
+  - target: {kind: ExternalSecret, name: bgp-auth}
+    patch: |-
+      $patch: delete
+      apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      metadata:
+        name: bgp-auth
+  - target: {kind: ScrapeConfig, name: "vm-node-exporter|haproxy|vault"}
+    patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1alpha1
+      kind: ScrapeConfig
+      metadata:
+        name: any
+  - target: {kind: ScrapeConfig, name: postgres}
+    patch: |-
+      - op: replace
+        path: /spec/staticConfigs
+        value:
+          - labels: {job: postgres}
+            targets: ["10.50.1.11:9187", "10.50.1.12:9187", "10.50.1.13:9187"]
+          - labels: {job: patroni}
+            targets: ["10.50.1.11:8008", "10.50.1.12:8008", "10.50.1.13:8008"]
+  - target: {kind: ClusterSecretStore, name: vault-kv}
+    patch: |-
+      - op: replace
+        path: /spec/provider/vault/auth/kubernetes/mountPath
+        value: kubernetes-dbp-dr
+  - target: {kind: ClusterIssuer, name: vault-pki}
+    patch: |-
+      - op: replace
+        path: /spec/vault/auth/kubernetes/mountPath
+        value: /v1/auth/kubernetes-dbp-dr
+  # nginx-ingress allow-list: in DR the Azure Front Door / App Gateway WAF
+  # subnet fronts the ILB
+  - target: {kind: Policy, name: allow-waf-only}
+    patch: |-
+      - op: replace
+        path: /spec/accessControl/allow
+        value: ["10.50.0.128/26", "10.0.40.0/24"]

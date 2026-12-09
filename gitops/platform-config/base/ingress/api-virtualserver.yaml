@@ -1,0 +1,63 @@
+# The API host is owned by the platform team. Each service team owns a
+# VirtualServerRoute in its own namespace (shipped by the app chart) and gets
+# delegated a path prefix here. Global concerns live at this level:
+#   - TLS certificate (cert-manager / Vault PKI; the WAF re-encrypts to us)
+#   - only the WAF/F5 may talk to the ingress (accessControl policy)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: api-tls
+  namespace: nginx-ingress
+spec:
+  secretName: api-tls
+  duration: 720h
+  renewBefore: 240h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  dnsNames:
+    - api.bank.example
+  issuerRef:
+    kind: ClusterIssuer
+    name: vault-pki
+---
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: allow-waf-only
+  namespace: nginx-ingress
+spec:
+  accessControl:
+    allow:
+      - 10.10.10.0/28     # WAF / F5 self IPs (DMZ)
+      - 10.0.40.0/24      # mgmt / synthetic monitoring
+---
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServer
+metadata:
+  name: api
+  namespace: nginx-ingress
+spec:
+  host: api.bank.example
+  ingressClassName: nginx
+  tls:
+    secret: api-tls
+    redirect:
+      enable: true
+  policies:
+    - name: allow-waf-only
+  server-snippets: |
+    add_header X-Request-Id $request_id always;
+    proxy_set_header X-Request-Id $request_id;
+  routes:
+    - path: /api/accounts
+      route: accounts/accounts-service
+    - path: /api/payments
+      route: payments/payments-service
+    - path: /
+      action:
+        return:
+          code: 404
+          type: application/json
+          body: '{"error":"not found"}'

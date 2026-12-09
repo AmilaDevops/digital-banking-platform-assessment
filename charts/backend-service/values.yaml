@@ -1,0 +1,206 @@
+# -- Defaults are the *production* posture. Lower environments relax things in
+# their own values file, never the other way round.
+
+nameOverride: ""
+
+image:
+  repository: harbor.bank.local/dbp/accounts-service
+  # Tag is managed by Argo CD Image Updater (dev/staging) or a promotion MR (prod).
+  tag: "1.0.0"
+  # When set, the image is referenced by digest (immutable). Kyverno verifies
+  # the cosign signature either way.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: harbor-pull
+
+containerPort: 8080
+
+service:
+  port: 80
+
+# Which dedicated node pool the pods must land on (node group A/B).
+# Translates into a nodeSelector + toleration for the matching taint.
+nodePool:
+  labelKey: workload.bank.io/service
+  value: accounts
+
+replicaCount: 3
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    # No CPU limit on purpose: CFS throttling shows up as p99 latency spikes.
+    # Requests guarantee the share; the node pool is dedicated anyway.
+    memory: 256Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 12
+  targetCPUUtilizationPercentage: 65
+  targetMemoryUtilizationPercentage: 80
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+    scaleDown:
+      # scale down slowly - flapping during a busy period costs more than idle pods
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+# Spread replicas over racks (zone = rack, set from the terraform fault
+# domain) and over hosts. Rack spread is hard, host spread is soft so the
+# HPA can still scale past the number of nodes during a spike.
+topologySpread:
+  zone:
+    maxSkew: 1
+    whenUnsatisfiable: DoNotSchedule
+  host:
+    maxSkew: 1
+    whenUnsatisfiable: ScheduleAnyway
+
+rollout:
+  # Argo Rollouts canary. Without a traffic router the weight is achieved by
+  # replica ratio, which is fine at our replica counts and keeps the ingress
+  # out of the release path. Analysis runs against Prometheus and aborts +
+  # rolls back automatically on error rate or latency regressions.
+  enabled: true
+  revisionHistoryLimit: 5
+  progressDeadlineSeconds: 900
+  steps:
+    - setWeight: 25
+    - pause: { duration: 3m }
+    - setWeight: 50
+    - pause: { duration: 5m }
+    - setWeight: 100
+  analysis:
+    enabled: true
+    startingStep: 1
+    successRate: 0.995      # >= 99.5% non-5xx on canary pods
+    latencyP99Seconds: 0.5  # p99 under 500 ms
+    interval: 1m
+    failureLimit: 1
+    prometheusAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+
+probes:
+  startup:
+    path: /healthz
+    failureThreshold: 30
+    periodSeconds: 2
+  liveness:
+    path: /healthz
+    periodSeconds: 10
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    periodSeconds: 5
+    failureThreshold: 2
+
+# Seconds to keep serving after SIGTERM while endpoints are removed.
+# Must be >= the app's own drain delay; terminationGracePeriod covers both.
+preStopSleepSeconds: 10
+terminationGracePeriodSeconds: 45
+
+env: {}
+#  LOG_LEVEL: info
+
+# Database credentials: short-lived Postgres users issued by Vault's database
+# secrets engine through External Secrets. Rotated before expiry; the app
+# re-reads the mounted file on reconnect.
+database:
+  enabled: true
+  vaultRole: accounts-app          # database/creds/<vaultRole>
+  refreshInterval: 12h             # Vault lease TTL is 24h
+  host: pg-rw.dbp.bank.local       # HAProxy VIP -> current Patroni primary
+  readOnlyHost: pg-ro.dbp.bank.local
+  port: 5000
+  readOnlyPort: 5001
+  name: accounts
+
+# Static secrets (API keys for downstream systems etc.) from Vault KV.
+vault:
+  address: https://vault.dbp.bank.local:8200
+  # Kubernetes auth mount for this cluster (one per cluster, e.g. kubernetes-dbp-prod)
+  kubernetesAuthMount: kubernetes-dbp-prod
+
+externalSecrets:
+  secretStoreRef: vault-kv
+  kvPath: ""                       # e.g. dbp/accounts-service
+
+ingress:
+  enabled: true
+  host: api.bank.example
+  pathPrefix: /api/accounts
+  tlsSecret: api-tls
+  upstream:
+    keepalive: 32
+    connectTimeout: 2s
+    readTimeout: 15s
+    maxFails: 3
+    failTimeout: 10s
+  rateLimit:
+    rate: 50r/s        # per client IP (real IP from the WAF's X-Forwarded-For)
+    burst: 100
+  # Paths that may be cached by the ingress. Only public, non-personalised
+  # GETs; anything with an Authorization header bypasses the cache.
+  cache:
+    enabled: true
+    zone: api_cache
+    paths: []
+    ttl: 60s
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: nginx-ingress
+  monitoringNamespace: monitoring
+  # Egress to the Patroni HAProxy VIP (ports 5000/5001).
+  databaseCIDRs:
+    - 10.10.30.10/32
+  # Namespaces allowed to call this service directly (east-west)
+  allowFromNamespaces: []
+  # Calls to other in-cluster services: [{namespace: accounts, port: 8080}]
+  egressToServices: []
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+
+slo:
+  # 99.9% availability target -> 0.1% error budget over 30 days.
+  enabled: true
+  errorBudget: 0.001 # 1 - objective; kept explicit (helm math on floats is awkward)
+  latencyThresholdSeconds: 0.3
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop: ["ALL"]
+
+podLabels:
+  data-classification: confidential
+
+podAnnotations: {}

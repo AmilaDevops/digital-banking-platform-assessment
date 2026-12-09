@@ -1,0 +1,138 @@
+---
+# Patroni-managed PostgreSQL with etcd as DCS on the same 3 nodes.
+#  - synchronous replication inside the site (prod/staging)
+#  - pgBackRest: on-prem object store (repo1) + immutable Azure Blob (repo2)
+#  - can run as a standby cluster at the DR site (patroni_standby_cluster)
+
+- name: PGDG apt key
+  ansible.builtin.get_url:
+    url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+    dest: /etc/apt/keyrings/pgdg.asc
+    mode: "0644"
+
+- name: PGDG repo
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main"
+    filename: pgdg
+    state: present
+
+# Stop the Debian packaging from creating and starting a default cluster -
+# Patroni owns initdb.
+- name: Disable automatic cluster creation
+  ansible.builtin.copy:
+    dest: /etc/postgresql-common/createcluster.d/00-patroni.conf
+    content: "create_main_cluster = false\n"
+    mode: "0644"
+
+- name: Packages
+  ansible.builtin.apt:
+    name:
+      - "postgresql-{{ postgres_version }}"
+      - "postgresql-{{ postgres_version }}-pgaudit"
+      - patroni
+      - python3-psycopg2
+      - python3-etcd3
+      - etcd-server
+      - etcd-client
+      - pgbackrest
+      - prometheus-postgres-exporter
+    state: present
+    update_cache: true
+
+- name: Data and WAL disks
+  ansible.builtin.include_role:
+    name: data_disks
+  vars:
+    data_disks: "{{ patroni_data_disks }}"
+
+- name: TLS certificate for postgres, patroni API and etcd
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_name: postgres
+    pki_owner: postgres
+    pki_group: postgres
+    pki_alt_names: ["{{ inventory_hostname }}", "pg.{{ domain }}"]
+
+- name: Read database credentials from Vault
+  ansible.builtin.set_fact:
+    pg_secrets: >-
+      {{ lookup('community.hashi_vault.vault_kv2_get', 'postgres/patroni',
+                engine_mount_point=vault_kv_mount, url=vault_addr, auth_method='jwt').secret }}
+  no_log: true
+
+- name: Etcd (DCS)
+  ansible.builtin.import_tasks: etcd.yml
+
+- name: PgBackRest
+  ansible.builtin.import_tasks: pgbackrest.yml
+
+- name: Patroni config directory
+  ansible.builtin.file:
+    path: /etc/patroni
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+
+- name: Patroni config
+  ansible.builtin.template:
+    src: patroni.yml.j2
+    dest: /etc/patroni/config.yml
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  no_log: true
+  notify: Reload patroni
+
+- name: Patroni service
+  ansible.builtin.systemd_service:
+    name: patroni
+    state: started
+    enabled: true
+
+# Patroni starts one node at a time; the first one to grab the leader key
+# runs initdb, the others clone from it.
+- name: Wait for this member to be running
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:8008/health"
+    ca_path: /etc/ssl/dbp/ca.crt
+    status_code: 200
+  register: member_health
+  retries: 30
+  delay: 10
+  until: member_health is succeeded
+
+- name: Postgres_exporter (monitoring user, read-only)
+  ansible.builtin.copy:
+    dest: /etc/default/prometheus-postgres-exporter
+    content: |
+      DATA_SOURCE_NAME="postgresql://monitoring:{{ pg_secrets.monitoring_password | urlencode }}@127.0.0.1:5432/postgres?sslmode=require"
+      ARGS="--collector.stat_statements"
+    mode: "0600"
+    owner: prometheus
+  no_log: true
+  notify: Restart postgres_exporter
+
+- name: Find the current leader
+  ansible.builtin.uri:
+    url: "https://{{ ansible_host }}:8008/leader"
+    ca_path: /etc/ssl/dbp/ca.crt
+    status_code: [200, 503]
+  register: leader_check
+
+- name: PgBackRest stanza (idempotent; leader only)
+  ansible.builtin.command: "pgbackrest --stanza={{ patroni_scope }} stanza-create"
+  become: true
+  become_user: postgres
+  register: stanza
+  changed_when: "'already exists' not in stanza.stdout"
+  when:
+    - patroni_standby_cluster | length == 0
+    - leader_check.status == 200
+
+- name: Application databases and roles (on the leader only)
+  ansible.builtin.include_tasks: databases.yml
+  when:
+    - patroni_standby_cluster | length == 0
+    - leader_check.status == 200

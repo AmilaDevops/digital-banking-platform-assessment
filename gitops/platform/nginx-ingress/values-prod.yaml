@@ -1,0 +1,5 @@
+controller:
+  service:
+    annotations:
+      metallb.io/address-pool: ingress
+      metallb.io/loadBalancerIPs: 10.10.22.10

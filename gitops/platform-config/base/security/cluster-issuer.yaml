@@ -1,0 +1,17 @@
+# Internal TLS certificates (ingress, webhooks) from Vault's intermediate CA.
+# Public-facing certificates live on the WAF/F5 at the perimeter.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: vault-pki
+spec:
+  vault:
+    server: https://vault.dbp.bank.local:8200
+    path: pki-int-dbp-prod/sign/k8s-ingress
+    caBundle: UkVQTEFDRS1XSVRILUJBTkstUk9PVC1DQS1CQVNFNjQ=
+    auth:
+      kubernetes:
+        mountPath: /v1/auth/kubernetes-dbp-prod
+        role: cert-manager
+        serviceAccountRef:
+          name: cert-manager-vault

@@ -1,0 +1,128 @@
+# Prometheus + Alertmanager + Grafana. Metrics are the backbone of the SLOs
+# (per-service PrometheusRules ship with the app chart) and of the canary
+# analysis that decides whether a release proceeds.
+defaultRules:
+  create: true
+  rules:
+    etcd: true
+    kubeScheduler: true
+
+kubeEtcd:
+  enabled: true
+  endpoints: []        # filled per env (control plane IPs), metrics on :2381
+  service:
+    port: 2381
+    targetPort: 2381
+
+kubeControllerManager:
+  enabled: false       # bound to localhost by design (CIS); scraped via node-local agent if needed
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: true
+
+prometheus:
+  prometheusSpec:
+    replicas: 2
+    retention: 15d
+    retentionSize: 90GB
+    # pick up ServiceMonitors / rules from every namespace, not just this release
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    externalLabels:
+      cluster: dbp
+    nodeSelector:
+      node-role.bank.io/system: "true"
+    tolerations:
+      - key: node-role.bank.io/system
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: vsphere-gold
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 100Gi
+    resources:
+      requests:
+        cpu: "1"
+        memory: 6Gi
+      limits:
+        memory: 10Gi
+
+alertmanager:
+  alertmanagerSpec:
+    replicas: 3
+    secrets: [alertmanager-webhooks]   # ExternalSecret from Vault
+    nodeSelector:
+      node-role.bank.io/system: "true"
+    tolerations:
+      - key: node-role.bank.io/system
+        operator: Equal
+        value: "true"
+        effect: NoSchedule
+  config:
+    route:
+      receiver: platform-teams
+      group_by: [alertname, service, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - matchers: [severity="page"]
+          receiver: pagerduty-oncall
+          continue: true
+        - matchers: [severity="page"]
+          receiver: platform-teams
+        - matchers: [alertname="Watchdog"]
+          receiver: deadmans-switch
+          repeat_interval: 1m
+    inhibit_rules:
+      - source_matchers: [severity="page"]
+        target_matchers: [severity="ticket"]
+        equal: [alertname, service]
+    receivers:
+      - name: platform-teams
+        msteamsv2_configs:
+          - webhook_url_file: /etc/alertmanager/secrets/alertmanager-webhooks/teams-platform
+      - name: pagerduty-oncall
+        pagerduty_configs:
+          - routing_key_file: /etc/alertmanager/secrets/alertmanager-webhooks/pagerduty-key
+      # Watchdog always fires; if the external heartbeat stops hearing it,
+      # the monitoring stack itself is down.
+      - name: deadmans-switch
+        webhook_configs:
+          - url_file: /etc/alertmanager/secrets/alertmanager-webhooks/heartbeat-url
+
+grafana:
+  replicas: 2
+  admin:
+    existingSecret: grafana-admin       # ExternalSecret from Vault
+  grafana.ini:
+    auth:
+      disable_login_form: true
+    auth.generic_oauth:
+      enabled: true
+      name: Bank SSO
+      client_id: grafana
+      client_secret: $__file{/etc/secrets/oidc/client-secret}
+      scopes: openid profile email groups
+      auth_url: https://sso.bank.local/realms/platform/protocol/openid-connect/auth
+      token_url: https://sso.bank.local/realms/platform/protocol/openid-connect/token
+      api_url: https://sso.bank.local/realms/platform/protocol/openid-connect/userinfo
+      role_attribute_path: contains(groups[*], 'platform-admins') && 'Admin' || 'Viewer'
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  sidecar:
+    dashboards:
+      enabled: true
+      searchNamespace: ALL

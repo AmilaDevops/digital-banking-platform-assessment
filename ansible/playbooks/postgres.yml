@@ -1,0 +1,12 @@
+---
+- name: Patroni / PostgreSQL
+  hosts: patroni
+  gather_facts: true
+  roles:
+    - patroni
+
+- name: HAProxy + keepalived in front of Patroni
+  hosts: pg_lb
+  gather_facts: true
+  roles:
+    - pg_haproxy

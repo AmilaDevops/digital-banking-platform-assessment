@@ -1,0 +1,43 @@
+# {{ ansible_managed }}
+[global]
+log-level-console=info
+log-level-file=detail
+log-path=/var/log/pgbackrest
+spool-path=/var/spool/pgbackrest
+archive-async=y
+process-max=4
+compress-type=zst
+compress-level=3
+start-fast=y
+delta=y
+
+# repo1 - on-prem S3-compatible object store (same site, fast restore)
+repo1-type={{ pgbackrest_repo1.type }}
+repo1-s3-endpoint={{ pgbackrest_repo1.endpoint }}
+repo1-s3-bucket={{ pgbackrest_repo1.bucket }}
+repo1-s3-region={{ pgbackrest_repo1.region }}
+repo1-s3-uri-style=path
+repo1-s3-key={{ pgbr_secrets.s3_access_key }}
+repo1-s3-key-secret={{ pgbr_secrets.s3_secret_key }}
+repo1-path={{ pgbackrest_repo1.path }}
+repo1-retention-full={{ pgbackrest_repo1_retention_full }}
+repo1-cipher-type=aes-256-cbc
+repo1-cipher-pass={{ pgbr_secrets.repo1_cipher_pass }}
+{% if pgbackrest_repo2_enabled %}
+
+# repo2 - Azure Blob in the DR region, immutable (WORM) container
+repo2-type={{ pgbackrest_repo2.type }}
+repo2-azure-account={{ pgbackrest_repo2.account }}
+repo2-azure-container={{ pgbackrest_repo2.container }}
+repo2-azure-key-type=sas
+repo2-azure-key={{ pgbr_secrets.azure_sas_token }}
+repo2-path={{ pgbackrest_repo2.path }}
+repo2-retention-full={{ pgbackrest_repo2_retention_full }}
+repo2-cipher-type=aes-256-cbc
+repo2-cipher-pass={{ pgbr_secrets.repo2_cipher_pass }}
+{% endif %}
+
+[{{ patroni_scope }}]
+pg1-path={{ pg_data_dir }}
+pg1-port=5432
+pg1-socket-path=/var/run/postgresql

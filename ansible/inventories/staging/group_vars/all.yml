@@ -1,0 +1,5 @@
+---
+patroni_synchronous_mode: true
+pgbackrest_repo1_retention_full: 4
+vault_seal_type: azurekeyvault
+argocd_target_revision: main

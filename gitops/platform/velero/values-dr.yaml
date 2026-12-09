@@ -1,0 +1,19 @@
+# DR cluster: restore-only access to the prod backups replicated to Azure Blob.
+initContainers:
+  - name: velero-plugin-for-microsoft-azure
+    image: acrdbpproddr.azurecr.io/mirror/velero/velero-plugin-for-microsoft-azure:v1.13.0
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+configuration:
+  backupStorageLocation:
+    - name: prod-replica
+      provider: azure
+      bucket: velero
+      default: true
+      accessMode: ReadOnly
+      config:
+        resourceGroup: rg-dbp-prod-dr
+        storageAccount: stdbpproddrbkp
+        useAAD: "true"
+schedules: {}

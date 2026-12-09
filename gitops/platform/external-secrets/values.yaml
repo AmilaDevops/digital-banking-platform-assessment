@@ -1,0 +1,30 @@
+replicaCount: 2
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+nodeSelector:
+  node-role.bank.io/system: "true"
+tolerations:
+  - key: node-role.bank.io/system
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+serviceMonitor:
+  enabled: true
+webhook:
+  replicaCount: 2
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+certController:
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule

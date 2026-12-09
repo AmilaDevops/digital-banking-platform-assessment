@@ -1,0 +1,34 @@
+---
+- name: Etcd config
+  ansible.builtin.template:
+    src: etcd.env.j2
+    dest: /etc/default/etcd
+    mode: "0640"
+    owner: root
+    group: etcd
+  notify: Restart etcd
+
+- name: Etcd can read the TLS key
+  ansible.builtin.user:
+    name: etcd
+    groups: [postgres]
+    append: true
+
+- name: Etcd running
+  ansible.builtin.systemd_service:
+    name: etcd
+    state: started
+    enabled: true
+
+- name: Etcd cluster healthy
+  ansible.builtin.command: >-
+    etcdctl --endpoints=https://{{ ansible_host }}:2379
+    --cacert=/etc/ssl/dbp/ca.crt --cert=/etc/ssl/dbp/postgres.crt --key=/etc/ssl/dbp/postgres.key
+    endpoint health
+  environment:
+    ETCDCTL_API: "3"
+  register: etcd_health
+  retries: 12
+  delay: 5
+  until: etcd_health.rc == 0
+  changed_when: false

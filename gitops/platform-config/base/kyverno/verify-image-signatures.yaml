@@ -1,0 +1,53 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: Only CI-signed images run
+    policies.kyverno.io/category: Supply chain
+    policies.kyverno.io/description: >-
+      Our own images must carry a cosign signature made by the CI pipeline's
+      key (held in Vault Transit, never exported) and an SBOM attestation.
+      An image pushed by hand, or tampered with in the registry, is rejected.
+spec:
+  validationFailureAction: Enforce
+  webhookTimeoutSeconds: 15
+  background: false
+  rules:
+    - name: cosign-signed-by-ci
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [accounts, payments]
+      verifyImages:
+        - imageReferences:
+            - "harbor.bank.local/dbp/*"
+            - "acrdbpproddr.azurecr.io/dbp/*"
+          mutateDigest: true       # pin tag -> digest at admission
+          verifyDigest: true
+          required: true
+          attestors:
+            - entries:
+                - keys:
+                    publicKeys: |-
+                      -----BEGIN PUBLIC KEY-----
+                      REPLACE-WITH-COSIGN-PUBLIC-KEY (vault read transit/keys/cosign-dbp)
+                      -----END PUBLIC KEY-----
+                    rekor:
+                      ignoreTlog: true   # air-gapped: no public transparency log
+                    ctlog:
+                      ignoreSCT: true
+          attestations:
+            - type: https://spdx.dev/Document
+              attestors:
+                - entries:
+                    - keys:
+                        publicKeys: |-
+                          -----BEGIN PUBLIC KEY-----
+                          REPLACE-WITH-COSIGN-PUBLIC-KEY
+                          -----END PUBLIC KEY-----
+                        rekor:
+                          ignoreTlog: true
+                        ctlog:
+                          ignoreSCT: true

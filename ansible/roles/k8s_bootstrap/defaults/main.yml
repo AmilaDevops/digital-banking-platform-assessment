@@ -1,0 +1,10 @@
+---
+# One-time cluster bootstrap: CNI + Argo CD. Everything after that is GitOps.
+helm_version: v3.19.2
+helm_download_url: "https://artifacts.bank.local/helm/helm-{{ helm_version }}-linux-amd64.tar.gz"
+chart_registry: "oci://{{ harbor_registry }}/charts"
+
+tigera_operator_chart_version: "{{ calico_version }}"
+argocd_chart_version: 9.1.4
+
+gitops_repo_url: https://gitlab.bank.local/platform/bfsi-platform.git

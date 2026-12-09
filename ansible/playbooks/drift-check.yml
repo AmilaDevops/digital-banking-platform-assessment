@@ -1,0 +1,23 @@
+---
+# Configuration drift detection. Scheduled nightly from GitLab
+# (.gitlab/ci/ansible.yml -> drift:check) in --check --diff mode against
+# every host. Any "changed" task means the host no longer matches Git:
+#   - non-prod: the remediation job re-applies automatically
+#   - prod: a ticket is raised and remediation runs after approval
+# The check job exits non-zero when drift is found so it shows up red and
+# alerts the platform channel.
+
+- name: Drift check - OS baseline
+  ansible.builtin.import_playbook: baseline.yml
+
+- name: Drift check - Kubernetes node config (labels, taints, containerd, kubelet)
+  ansible.builtin.import_playbook: k8s-cluster.yml
+
+- name: Drift check - data tier
+  ansible.builtin.import_playbook: postgres.yml
+
+- name: Drift check - Vault
+  ansible.builtin.import_playbook: vault.yml
+
+- name: Drift check - SPA web
+  ansible.builtin.import_playbook: spa-web.yml

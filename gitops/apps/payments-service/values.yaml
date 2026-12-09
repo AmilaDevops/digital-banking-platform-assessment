@@ -1,0 +1,51 @@
+# payments-service - values common to every environment.
+image:
+  repository: harbor.bank.local/dbp/payments-service
+
+nodePool:
+  value: payments          # node group B
+
+database:
+  vaultRole: payments-app
+  name: payments
+
+externalSecrets:
+  kvPath: dbp/payments-service
+
+ingress:
+  pathPrefix: /api/payments
+  # Writes are expensive and abuse-prone: tighter per-client limit.
+  rateLimit:
+    rate: 10r/s
+    burst: 20
+  cache:
+    enabled: false         # nothing in payments is cacheable
+
+networkPolicy:
+  egressToServices:
+    - namespace: accounts
+      port: 8080
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 384Mi
+  limits:
+    memory: 384Mi
+
+rollout:
+  # payments gets a slower, more cautious canary
+  steps:
+    - setWeight: 10
+    - pause: { duration: 5m }
+    - setWeight: 25
+    - pause: { duration: 10m }
+    - setWeight: 50
+    - pause: { duration: 10m }
+    - setWeight: 100
+  analysis:
+    successRate: 0.998
+    latencyP99Seconds: 0.8
+
+slo:
+  latencyThresholdSeconds: 0.6

@@ -1,0 +1,8 @@
+---
+# Rolling restart, standbys first, never two at once. A restarted node
+# auto-unseals and rejoins raft before the next one goes.
+- name: Restart vault
+  ansible.builtin.systemd_service:
+    name: vault
+    state: restarted
+  throttle: 1

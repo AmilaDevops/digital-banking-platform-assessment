@@ -1,0 +1,73 @@
+{{- if .Values.ingress.enabled }}
+{{- $name := include "svc.name" . -}}
+{{- $ing := .Values.ingress -}}
+# Per-client rate limit, enforced by the NGINX ingress controller.
+apiVersion: k8s.nginx.org/v1
+kind: Policy
+metadata:
+  name: {{ $name }}-rate-limit
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  rateLimit:
+    rate: {{ $ing.rateLimit.rate }}
+    burst: {{ $ing.rateLimit.burst }}
+    noDelay: true
+    key: ${binary_remote_addr}
+    zoneSize: 10M
+    rejectCode: 429
+---
+# Mounted under the platform-owned VirtualServer for {{ $ing.host }}
+# (gitops/platform-config/ingress/api-virtualserver.yaml), which delegates
+# {{ $ing.pathPrefix }} to this namespace. Teams own their routes, the platform
+# owns the host, TLS and the global policies.
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  host: {{ $ing.host }}
+  upstreams:
+    - name: {{ $name }}
+      service: {{ $name }}
+      port: {{ .Values.service.port }}
+      keepalive: {{ $ing.upstream.keepalive }}
+      connect-timeout: {{ $ing.upstream.connectTimeout }}
+      read-timeout: {{ $ing.upstream.readTimeout }}
+      max-fails: {{ $ing.upstream.maxFails }}
+      fail-timeout: {{ $ing.upstream.failTimeout }}
+      # retry only on connection errors; nginx never retries POST/PATCH
+      # (non-idempotent) unless told to, and we don't tell it to.
+      next-upstream: "error timeout"
+      next-upstream-tries: 2
+  subroutes:
+    {{- if $ing.cache.enabled }}
+    {{- range $ing.cache.paths }}
+    - path: {{ . }}
+      policies:
+        - name: {{ $name }}-rate-limit
+      location-snippets: |
+        proxy_cache {{ $ing.cache.zone }};
+        proxy_cache_methods GET HEAD;
+        proxy_cache_valid 200 {{ $ing.cache.ttl }};
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating http_502 http_503;
+        proxy_cache_background_update on;
+        proxy_no_cache $http_authorization;
+        proxy_cache_bypass $http_authorization;
+        add_header X-Cache-Status $upstream_cache_status always;
+      action:
+        pass: {{ $name }}
+    {{- end }}
+    {{- end }}
+    - path: {{ $ing.pathPrefix }}
+      policies:
+        - name: {{ $name }}-rate-limit
+      location-snippets: |
+        proxy_no_cache 1;
+        proxy_cache_bypass 1;
+      action:
+        pass: {{ $name }}
+{{- end }}

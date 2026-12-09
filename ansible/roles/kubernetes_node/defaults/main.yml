@@ -1,0 +1,12 @@
+---
+containerd_version: "1.7.*"
+# Harbor proxy-cache projects. Nodes never pull from the internet directly.
+containerd_registry_mirrors:
+  docker.io: "https://{{ harbor_registry }}/v2/mirror-dockerhub"
+  registry.k8s.io: "https://{{ harbor_registry }}/v2/mirror-k8s"
+  quay.io: "https://{{ harbor_registry }}/v2/mirror-quay"
+  ghcr.io: "https://{{ harbor_registry }}/v2/mirror-ghcr"
+
+# In the bank these point at the Artifactory apt remote, not the internet.
+k8s_apt_repo: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_version }}/deb/"
+k8s_apt_key_url: "https://pkgs.k8s.io/core:/stable:/v{{ k8s_version }}/deb/Release.key"

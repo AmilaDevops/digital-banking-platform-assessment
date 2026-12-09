@@ -1,0 +1,137 @@
+---
+# Monthly OS patching (and emergency patching for critical CVEs).
+# Order matters - each tier is patched in a way that keeps the service up:
+#   1. Vault: one node at a time; the active node steps down before it is
+#      patched so a standby takes over (VIP follows the active node)
+#   2. Patroni: replicas first, then switchover, then the old leader
+#   3. HAProxy pair: one at a time (VIP moves)
+#   4. Kubernetes: drain -> patch -> reboot -> uncordon, one node at a time;
+#      PDBs stop a drain from taking a service below its minimum
+#   5. SPA web: one at a time
+#
+#   ansible-playbook -i inventories/prod/hosts.yml playbooks/patch.yml [--limit ...]
+
+- name: Patch Vault
+  hosts: vault
+  serial: 1
+  gather_facts: true
+  tasks:
+    - name: Is this the active node?
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:8200/v1/sys/health"
+        ca_path: /opt/vault/tls/ca.crt
+        status_code: [200, 429, 473]
+      register: vault_health
+
+    - name: Step down if active
+      ansible.builtin.command: vault operator step-down
+      environment:
+        VAULT_ADDR: "https://{{ ansible_host }}:8200"
+        VAULT_CACERT: /opt/vault/tls/ca.crt
+        VAULT_TOKEN: "{{ lookup('ansible.builtin.env', 'VAULT_TOKEN') }}"
+      when: vault_health.status == 200
+      changed_when: true
+
+    - name: Patch and reboot
+      ansible.builtin.import_tasks: tasks/apt-upgrade-reboot.yml
+
+    - name: Wait until unsealed and back in raft
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:8200/v1/sys/health"
+        ca_path: /opt/vault/tls/ca.crt
+        status_code: [200, 429]
+      register: h
+      retries: 30
+      delay: 10
+      until: h is succeeded
+
+- name: Patch Patroni (replicas first, leader last via switchover)
+  hosts: patroni
+  serial: 1
+  gather_facts: true
+  tasks:
+    - name: Member role
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:8008/patroni"
+        ca_path: /etc/ssl/dbp/ca.crt
+        return_content: true
+      register: member
+
+    - name: Switchover away from this node if it is the leader
+      ansible.builtin.command: >-
+        patronictl -c /etc/patroni/config.yml switchover --leader {{ inventory_hostname }} --force
+      when: member.json.role in ['primary', 'master']
+      become: true
+      become_user: postgres
+      changed_when: true
+
+    - name: Wait for the cluster to have a healthy leader that isn't us
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:8008/replica"
+        ca_path: /etc/ssl/dbp/ca.crt
+        status_code: 200
+      register: replica_ok
+      retries: 30
+      delay: 5
+      until: replica_ok is succeeded
+
+    - name: Patch and reboot
+      ansible.builtin.import_tasks: tasks/apt-upgrade-reboot.yml
+
+    - name: Wait until streaming again with lag < 1MB
+      ansible.builtin.uri:
+        url: "https://{{ ansible_host }}:8008/replica?lag=1MB"
+        ca_path: /etc/ssl/dbp/ca.crt
+        status_code: 200
+      register: lag_ok
+      retries: 60
+      delay: 5
+      until: lag_ok is succeeded
+
+- name: Patch HAProxy pair
+  hosts: pg_lb
+  serial: 1
+  gather_facts: true
+  tasks:
+    - name: Patch and reboot
+      ansible.builtin.import_tasks: tasks/apt-upgrade-reboot.yml
+
+- name: Patch Kubernetes nodes (control plane first, then each pool)
+  hosts: k8s_control_plane:k8s_pool_system:k8s_pool_accounts:k8s_pool_payments
+  serial: 1
+  gather_facts: true
+  tasks:
+    - name: Drain (respects PodDisruptionBudgets; fails rather than violating one)
+      ansible.builtin.command: >-
+        kubectl --kubeconfig /etc/kubernetes/admin.conf drain {{ inventory_hostname }}
+        --ignore-daemonsets --delete-emptydir-data --timeout=600s
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      changed_when: true
+
+    - name: Patch and reboot
+      ansible.builtin.import_tasks: tasks/apt-upgrade-reboot.yml
+
+    - name: Wait for node Ready
+      ansible.builtin.command: >-
+        kubectl --kubeconfig /etc/kubernetes/admin.conf wait --for=condition=Ready
+        node/{{ inventory_hostname }} --timeout=600s
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      changed_when: false
+
+    - name: Uncordon
+      ansible.builtin.command: >-
+        kubectl --kubeconfig /etc/kubernetes/admin.conf uncordon {{ inventory_hostname }}
+      delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+      changed_when: true
+
+    - name: Let workloads rebalance before the next node
+      ansible.builtin.pause:
+        seconds: 60
+
+- name: Patch SPA web tier
+  hosts: spa_web
+  serial: 1
+  gather_facts: true
+  tasks:
+    - name: Patch and reboot
+      ansible.builtin.import_tasks: tasks/apt-upgrade-reboot.yml

@@ -1,0 +1,16 @@
+---
+# Patroni here runs as a *standby cluster*: it follows the on-prem primary via
+# the HAProxy RW endpoint and never accepts writes until promoted.
+patroni_standby_cluster:
+  host: 10.10.30.10
+  port: 5000
+  primary_slot_name: dr_standby
+  create_replica_methods: [pgbackrest, basebackup]
+patroni_synchronous_mode: false
+pgbackrest_repo2_enabled: true
+
+# Azure managed disk (LUN 0) instead of the vSphere sdb/sdc pair; WAL shares
+# the data disk (Premium SSD v2 has the IOPS headroom).
+pg_wal_mount: /pgdata
+patroni_data_disks:
+  - { device: /dev/disk/azure/scsi1/lun0, mount: /pgdata, owner: postgres, mode: "0700" }

@@ -1,0 +1,52 @@
+# Argo CD Image Updater (v1, CRD-based) for staging.
+# Strategy: staging follows the newest released 1.x version (git tag vX.Y.Z -> image X.Y.Z).
+# It writes the new tag back to Git (gitops/apps/<svc>/values-staging.yaml) as a
+# signed commit, so Git stays the source of truth and every deploy is
+# reviewable/revertable. Only images whose cosign signature verifies in Harbor
+# are pullable anyway (Kyverno verifyImages) - see docs/security.md.
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: digital-banking-staging
+  namespace: argocd
+spec:
+  commonUpdateSettings:
+    updateStrategy: "semver"
+    allowTags: 'regexp:^1\.[0-9]+\.[0-9]+$'
+    ignoreTags: ["latest"]
+    pullSecret: "pullsecret:argocd/harbor-readonly"
+  applicationRefs:
+    - namePattern: "accounts-service"
+      labelSelectors:
+        matchLabels:
+          image-updater: enabled
+      writeBackConfig:
+        method: "git:secret:argocd/image-updater-git-creds"
+        gitConfig:
+          repository: "https://gitlab.bank.local/platform/bfsi-platform.git"
+          branch: "main"
+          writeBackTarget: "helmvalues:/gitops/apps/accounts-service/values-staging.yaml"
+      images:
+        - alias: app
+          imageName: "harbor.bank.local/dbp/accounts-service"
+          manifestTargets:
+            helm:
+              name: image.repository
+              tag: image.tag
+    - namePattern: "payments-service"
+      labelSelectors:
+        matchLabels:
+          image-updater: enabled
+      writeBackConfig:
+        method: "git:secret:argocd/image-updater-git-creds"
+        gitConfig:
+          repository: "https://gitlab.bank.local/platform/bfsi-platform.git"
+          branch: "main"
+          writeBackTarget: "helmvalues:/gitops/apps/payments-service/values-staging.yaml"
+      images:
+        - alias: app
+          imageName: "harbor.bank.local/dbp/payments-service"
+          manifestTargets:
+            helm:
+              name: image.repository
+              tag: image.tag

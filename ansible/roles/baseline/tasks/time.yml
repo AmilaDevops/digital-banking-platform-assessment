@@ -1,0 +1,17 @@
+---
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Configure chrony
+  ansible.builtin.template:
+    src: chrony.conf.j2
+    dest: /etc/chrony/chrony.conf
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Chrony running
+  ansible.builtin.systemd_service:
+    name: chrony
+    state: started
+    enabled: true

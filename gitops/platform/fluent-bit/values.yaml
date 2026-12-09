@@ -1,0 +1,67 @@
+# Ships logs from every node:
+#   - container logs            -> Loki
+#   - kube-apiserver audit log  -> Loki + SIEM (syslog/TLS)  [control plane only]
+#   - ingress access logs       -> Loki + SIEM
+tolerations:
+  - operator: Exists        # run on every node, including control plane and dedicated pools
+extraVolumes:
+  - name: k8s-audit
+    hostPath:
+      path: /var/log/kubernetes/audit
+      type: DirectoryOrCreate
+extraVolumeMounts:
+  - name: k8s-audit
+    mountPath: /var/log/kubernetes/audit
+    readOnly: true
+config:
+  inputs: |
+    [INPUT]
+        Name              tail
+        Tag               kube.*
+        Path              /var/log/containers/*.log
+        multiline.parser  cri
+        Mem_Buf_Limit     50MB
+        Skip_Long_Lines   On
+        DB                /var/fluent-bit/state/containers.db
+
+    [INPUT]
+        Name              tail
+        Tag               audit.k8s
+        Path              /var/log/kubernetes/audit/audit.log
+        Parser            json
+        DB                /var/fluent-bit/state/audit.db
+  filters: |
+    [FILTER]
+        Name                kubernetes
+        Match               kube.*
+        Merge_Log           On
+        Keep_Log            Off
+        K8S-Logging.Parser  On
+        K8S-Logging.Exclude On
+  outputs: |
+    [OUTPUT]
+        Name        loki
+        Match       kube.*
+        Host        loki-gateway.monitoring.svc
+        Port        80
+        Labels      job=fluent-bit, cluster=dbp
+        Label_keys  $kubernetes['namespace_name'],$kubernetes['container_name']
+
+    [OUTPUT]
+        Name        loki
+        Match       audit.k8s
+        Host        loki-gateway.monitoring.svc
+        Port        80
+        Labels      job=k8s-audit, cluster=dbp
+
+    [OUTPUT]
+        Name                 syslog
+        Match_Regex          (audit\.k8s|kube\.var\.log\.containers\.nginx-ingress.*)
+        Host                 siem-collector.bank.local
+        Port                 6514
+        Mode                 tls
+        tls                  On
+        tls.verify           On
+        Syslog_Format        rfc5424
+        Syslog_MaxSize       8192
+        Syslog_Message_Key   log

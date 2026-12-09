@@ -1,0 +1,12 @@
+---
+vault_version: "1.21.*"
+vault_seal_type: azurekeyvault
+vault_azure_tenant_id: "00000000-0000-0000-0000-000000000000"
+vault_azure_keyvault_name: kvdbpproddrunseal
+vault_azure_key_name: hashicorp-vault-unseal
+vault_audit_log: /var/log/vault/audit.log
+vault_snapshot_dir: /opt/vault/snapshots
+# Bootstrap credential for auto-unseal. Can't come from Vault itself, so it is
+# a protected/masked CI variable owned by the key custodians.
+vault_azure_client_id: "{{ lookup('ansible.builtin.env', 'VAULT_UNSEAL_CLIENT_ID') }}"
+vault_azure_client_secret: "{{ lookup('ansible.builtin.env', 'VAULT_UNSEAL_CLIENT_SECRET') }}"

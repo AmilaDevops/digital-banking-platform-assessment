@@ -1,0 +1,88 @@
+# Ansible: lint on MRs, apply on demand, and nightly drift detection.
+
+ansible:lint:
+  stage: validate
+  extends: .rules-mr-and-main
+  script:
+    - cd ansible
+    - ansible-galaxy collection install -r requirements.yml -p collections
+    - ansible-lint
+    - for inv in dev staging prod dr; do ansible-playbook -i inventories/$inv/hosts.yml playbooks/site.yml --syntax-check; done
+
+.ansible-run:
+  extends: [.vault-auth]
+  variables:
+    ANSIBLE_FORCE_COLOR: "true"
+    ANSIBLE_PRIVATE_KEY_FILE: /tmp/ansible-key
+  before_script:
+    - export VAULT_TOKEN="$(ci/scripts/vault-login.sh "ci-ansible-$ENV")"
+    # SSH key is a Vault-signed short-lived certificate, not a static key
+    - ci/scripts/ssh-cert.sh "$ENV" /tmp/ansible-key
+    - cd ansible && ansible-galaxy collection install -r requirements.yml -p collections
+
+ansible:apply:
+  stage: deploy
+  extends: .ansible-run
+  resource_group: ansible-$ENV
+  parallel:
+    matrix:
+      - ENV: [dev, staging, prod]
+  environment:
+    name: infra/ansible-$ENV
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: ["ansible/**/*"]
+      when: manual
+  script:
+    - ansible-playbook -i inventories/$ENV/hosts.yml playbooks/site.yml --diff
+
+# Nightly: compare every host with Git. Non-zero "changed" = drift.
+drift:check:
+  stage: validate
+  extends: .ansible-run
+  parallel:
+    matrix:
+      - ENV: [dev, staging, prod]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE == "drift"
+  script:
+    - set -o pipefail
+    - ansible-playbook -i inventories/$ENV/hosts.yml playbooks/drift-check.yml
+        --check --diff --skip-tags bootstrap | tee drift-$ENV.log
+    - ../ci/scripts/drift-summary.sh drift-$ENV.log
+  artifacts:
+    when: always
+    paths: [ansible/drift-*.log]
+    expire_in: 90 days
+
+# Non-prod remediates automatically; prod needs a human to press the button
+# (and a ticket), because "drift" in prod may be an emergency fix that has to
+# be back-ported to Git first.
+drift:remediate:
+  stage: deploy
+  extends: .ansible-run
+  resource_group: ansible-$ENV
+  parallel:
+    matrix:
+      - ENV: [dev, staging]
+  needs: [drift:check]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE == "drift"
+      when: on_failure
+  script:
+    - ansible-playbook -i inventories/$ENV/hosts.yml playbooks/drift-check.yml --diff --skip-tags bootstrap
+
+patch:monthly:
+  stage: deploy
+  extends: .ansible-run
+  resource_group: ansible-$ENV
+  parallel:
+    matrix:
+      - ENV: [dev, staging, prod]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE == "patch"
+      when: manual
+  environment:
+    name: infra/ansible-$ENV
+  script:
+    - ansible-playbook -i inventories/$ENV/hosts.yml playbooks/patch.yml

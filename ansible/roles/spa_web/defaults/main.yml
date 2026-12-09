@@ -1,0 +1,9 @@
+---
+spa_server_name: "www.{{ 'bank.example' if env == 'prod' else env ~ '.bank.example' }}"
+spa_root: /srv/spa
+spa_releases_to_keep: 5
+spa_cache_dir: /var/cache/nginx/spa
+# The WAF / F5 tier in front sets X-Forwarded-For; trust it only from there.
+spa_trusted_proxies:
+  - 10.10.10.0/28
+spa_api_upstream: "https://api.{{ domain }}"

@@ -1,0 +1,10 @@
+# Approves kubelet *serving* certificate CSRs (serverTLSBootstrap: true) only
+# for our node names and node subnets - so metrics-server/Prometheus can
+# verify kubelet TLS instead of using --kubelet-insecure-tls.
+providerRegex: ^(dev|stg|prd)-dc1-k8s-(cp|system|accounts|payments)-[0-9]{2}$
+providerIpPrefixes:
+  - 10.10.20.0/23
+  - 10.20.20.0/23
+  - 10.30.20.0/23
+maxExpirationSeconds: "31622400"
+bypassDnsResolution: false

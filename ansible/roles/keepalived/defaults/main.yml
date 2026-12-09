@@ -1,0 +1,10 @@
+---
+# Generic keepalived VIP role used by pg_haproxy, spa_web and vault.
+# The consuming role sets these via role params.
+keepalived_vip: ""
+keepalived_group: ""  # inventory group whose members share the VIP
+keepalived_vrid: 51
+keepalived_interface: "{{ ansible_default_ipv4.interface }}"
+keepalived_check_script: ""        # e.g. "/usr/bin/curl -sf http://127.0.0.1:8404/health"
+keepalived_check_interval: 2
+keepalived_auth_secret_path: keepalived # key in Vault KV with field "auth_pass"

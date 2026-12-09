@@ -1,0 +1,10 @@
+---
+k8s_api_fqdn: "api.k8s.{{ domain }}"
+k8s_cluster_name: "dbp-{{ env }}"
+k8s_image_repository: "{{ harbor_registry }}/mirror-k8s"
+k8s_audit_log_maxage: 30
+k8s_audit_log_maxbackup: 10
+k8s_audit_log_maxsize: 100
+k8s_first_control_plane: "{{ groups['k8s_control_plane'][0] }}"
+k8s_tls_cipher_suites: >-
+  TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305

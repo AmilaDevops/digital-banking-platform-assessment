@@ -1,0 +1,28 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: vsphere-config-secret
+  namespace: vmware-system-csi
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-kv
+  target:
+    name: vsphere-config-secret
+    template:
+      data:
+        csi-vsphere.conf: |
+          [Global]
+          cluster-id = "{{ .cluster_id }}"
+
+          [VirtualCenter "vcenter01.dc1.bank.local"]
+          insecure-flag = "false"
+          ca-file = "/etc/ssl/certs/bank-root-ca.pem"
+          user = "{{ .username }}"
+          password = "{{ .password }}"
+          port = "443"
+          datacenters = "DC1"
+  dataFrom:
+    - extract:
+        key: dbp/vsphere-csi

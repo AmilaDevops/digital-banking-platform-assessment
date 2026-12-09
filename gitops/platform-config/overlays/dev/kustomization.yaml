@@ -1,0 +1,56 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  # MetalLB: env VIP + ToR peers in this env's node VLAN
+  - target: {kind: IPAddressPool, name: ingress}
+    patch: |-
+      - op: replace
+        path: /spec/addresses
+        value: ["10.30.22.10/32"]
+  - target: {kind: BGPPeer, name: tor-a}
+    patch: |-
+      - op: replace
+        path: /spec/peerAddress
+        value: 10.30.20.2
+  - target: {kind: BGPPeer, name: tor-b}
+    patch: |-
+      - op: replace
+        path: /spec/peerAddress
+        value: 10.30.20.3
+  # Ingress host + certificate
+  - target: {kind: VirtualServer, name: api}
+    patch: |-
+      - op: replace
+        path: /spec/host
+        value: api.dev.bank.example
+  - target: {kind: Certificate, name: api-tls}
+    patch: |-
+      - op: replace
+        path: /spec/dnsNames
+        value: ["api.dev.bank.example"]
+  # Vault mounts for this cluster
+  - target: {kind: ClusterSecretStore, name: vault-kv}
+    patch: |-
+      - op: replace
+        path: /spec/provider/vault/auth/kubernetes/mountPath
+        value: kubernetes-dbp-dev
+  - target: {kind: ClusterIssuer, name: vault-pki}
+    patch: |-
+      - op: replace
+        path: /spec/vault/path
+        value: pki-int-dbp-dev/sign/k8s-ingress
+      - op: replace
+        path: /spec/vault/auth/kubernetes/mountPath
+        value: /v1/auth/kubernetes-dbp-dev
+  # dev has no HAProxy pair (apps talk to the single Postgres node)
+  - target: {kind: ScrapeConfig, name: haproxy}
+    patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1alpha1
+      kind: ScrapeConfig
+      metadata:
+        name: haproxy
+  # VM monitoring targets live in this env's subnets
+  - path: scrape-targets.yaml

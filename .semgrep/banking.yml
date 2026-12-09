@@ -1,0 +1,31 @@
+# House rules on top of the vendored community Go ruleset (.semgrep/vendor/).
+rules:
+  - id: money-as-float
+    languages: [go]
+    severity: ERROR
+    message: "Monetary amounts must not be float32/float64 - use a decimal type or integer minor units."
+    patterns:
+      - pattern-either:
+          - pattern: "var $X float64"
+          - pattern: "$X float64"
+          - pattern: "var $X float32"
+          - pattern: "$X float32"
+      - metavariable-regex:
+          metavariable: $X
+          regex: (?i).*(amount|balance|price|fee|total).*
+  - id: log-sensitive-fields
+    languages: [go]
+    severity: ERROR
+    message: "Don't log account numbers, PANs, passwords or tokens."
+    pattern-either:
+      - pattern: $LOG.Info(..., "password", ...)
+      - pattern: $LOG.Info(..., "pan", ...)
+      - pattern: $LOG.Info(..., "token", ...)
+      - pattern: $LOG.Info(..., "account_number", ...)
+  - id: http-server-without-timeouts
+    languages: [go]
+    severity: WARNING
+    message: "http.Server without ReadHeaderTimeout is vulnerable to slowloris."
+    patterns:
+      - pattern: "&http.Server{...}"
+      - pattern-not: "&http.Server{..., ReadHeaderTimeout: $T, ...}"

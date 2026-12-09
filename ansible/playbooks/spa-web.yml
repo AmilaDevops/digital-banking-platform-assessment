@@ -1,0 +1,7 @@
+---
+- name: Static web tier for the customer SPA
+  hosts: spa_web
+  gather_facts: true
+  serial: 1
+  roles:
+    - spa_web

@@ -1,0 +1,105 @@
+# Platform-level alerts (per-service SLO alerts ship with the app chart).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: platform-critical
+  namespace: monitoring
+spec:
+  groups:
+    - name: data-tier
+      rules:
+        - alert: PatroniNoLeader
+          expr: max(patroni_primary) by (scope) == 0 or absent(patroni_primary)
+          for: 1m
+          labels: {severity: page}
+          annotations:
+            summary: "Patroni cluster {{ $labels.scope }} has no leader - writes are failing"
+            runbook_url: https://gitlab.bank.local/platform/bfsi-platform/-/blob/main/docs/runbooks/postgres-failover.md
+        - alert: PatroniSyncStandbyMissing
+          expr: max(patroni_sync_standby) by (scope) == 0
+          for: 5m
+          labels: {severity: page}
+          annotations:
+            summary: "No synchronous standby - RPO is no longer zero inside the site"
+        - alert: PostgresReplicationLagHigh
+          expr: max(patroni_xlog_received_location - patroni_xlog_replayed_location) by (instance) > 50 * 1024 * 1024
+          for: 5m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Replica {{ $labels.instance }} is >50MB behind"
+        - alert: PostgresDRStandbyLagging
+          expr: max(time() - pg_stat_replication_reply_time{application_name=~".*dr.*"}) > 300
+          for: 5m
+          labels: {severity: page}
+          annotations:
+            summary: "DR standby has not confirmed WAL for 5 min - RPO target (5 min) at risk"
+        - alert: PgBackRestBackupMissing
+          expr: time() - max(pgbackrest_backup_last_completion_time_seconds{type=~"full|diff"}) > 26 * 3600
+          for: 30m
+          labels: {severity: page}
+          annotations:
+            summary: "No successful pgBackRest backup in 26h"
+        - alert: HAProxyPostgresBackendDown
+          expr: haproxy_backend_active_servers{proxy="postgres_rw"} < 1
+          for: 30s
+          labels: {severity: page}
+          annotations:
+            summary: "HAProxy has no healthy primary behind postgres_rw"
+
+    - name: vault
+      rules:
+        - alert: VaultSealed
+          expr: max(vault_core_unsealed) by (instance) == 0
+          for: 1m
+          labels: {severity: page}
+          annotations:
+            summary: "Vault {{ $labels.instance }} is sealed"
+        - alert: VaultNoActiveNode
+          expr: sum(vault_core_active) == 0
+          for: 1m
+          labels: {severity: page}
+          annotations:
+            summary: "No active Vault node - secret issuance (DB creds, certs) will fail"
+        - alert: VaultSnapshotStale
+          expr: time() - max(vault_raft_snapshot_last_success_timestamp) > 3600
+          for: 15m
+          labels: {severity: ticket}
+          annotations:
+            summary: "No Vault raft snapshot shipped to DR in the last hour"
+
+    - name: kubernetes-platform
+      rules:
+        - alert: NodePoolCapacityLow
+          expr: |
+            sum by (pool) (kube_node_status_allocatable{resource="cpu"} * on(node) group_left(pool) label_replace(kube_node_labels, "pool", "$1", "label_pool", "(.*)"))
+            -
+            sum by (pool) (kube_pod_container_resource_requests{resource="cpu"} * on(node) group_left(pool) label_replace(kube_node_labels, "pool", "$1", "label_pool", "(.*)"))
+            < 2
+          for: 15m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Node pool {{ $labels.pool }} has < 2 CPUs of headroom - HPA may not be able to scale"
+        - alert: IngressControllerReplicasLow
+          expr: sum(kube_deployment_status_replicas_available{namespace="nginx-ingress"}) < 2
+          for: 2m
+          labels: {severity: page}
+          annotations:
+            summary: "Fewer than 2 ingress controller pods available"
+        - alert: CertificateExpiringSoon
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 7 * 24 * 3600
+          for: 1h
+          labels: {severity: ticket}
+          annotations:
+            summary: "Certificate {{ $labels.name }} expires in < 7 days and hasn't renewed"
+        - alert: KyvernoAdmissionDown
+          expr: sum(up{job=~".*kyverno-admission.*"}) < 2
+          for: 2m
+          labels: {severity: page}
+          annotations:
+            summary: "Kyverno admission < 2 replicas - with failurePolicy=Fail, deploys will start failing"
+        - alert: ArgoCDAppOutOfSync
+          expr: argocd_app_info{sync_status!="Synced"} == 1
+          for: 30m
+          labels: {severity: ticket}
+          annotations:
+            summary: "Argo CD app {{ $labels.name }} has been {{ $labels.sync_status }} for 30m (drift or failed sync)"

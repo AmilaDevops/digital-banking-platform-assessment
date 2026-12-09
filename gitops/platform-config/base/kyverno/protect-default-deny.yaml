@@ -1,0 +1,29 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: protect-default-deny
+  annotations:
+    policies.kyverno.io/title: Default-deny network policies can't be removed
+    policies.kyverno.io/category: Network segmentation
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: only-argocd-may-change
+      match:
+        any:
+          - resources:
+              kinds: [NetworkPolicy]
+              selector:
+                matchLabels:
+                  bank.io/protected: "true"
+              operations: [UPDATE, DELETE]
+      exclude:
+        any:
+          - subjects:
+              - kind: ServiceAccount
+                name: argocd-application-controller
+                namespace: argocd
+      validate:
+        message: "Protected network policies are managed by Argo CD from Git only."
+        deny: {}

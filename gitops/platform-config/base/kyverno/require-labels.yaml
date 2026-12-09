@@ -1,0 +1,27 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-labels
+  annotations:
+    policies.kyverno.io/title: Ownership + data classification labels
+    policies.kyverno.io/category: Governance
+    policies.kyverno.io/description: >-
+      Every workload must say what it is and what class of data it handles, so
+      that audits, cost reports and incident response can rely on labels.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: pod-labels
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [accounts, payments]
+      validate:
+        message: "Pods need app.kubernetes.io/name and data-classification (public|internal|confidential|restricted)."
+        pattern:
+          metadata:
+            labels:
+              app.kubernetes.io/name: "?*"
+              data-classification: "public | internal | confidential | restricted"

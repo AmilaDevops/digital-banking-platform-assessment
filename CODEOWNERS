@@ -1,0 +1,13 @@
+# Two-person rule for anything that changes production (enforced with
+# "Require approval from code owners" on the protected main branch).
+*                                   @platform-team
+/terraform/environments/prod/       @platform-leads @security-architecture
+/ansible/inventories/prod/          @platform-leads
+/gitops/apps/*/values-prod.yaml     @platform-leads @change-managers
+/gitops/platform-config/base/kyverno/ @security-architecture
+/terraform/modules/vault-config/    @security-architecture
+/.gitlab-ci.yml                     @platform-leads @security-architecture
+/.gitlab/ci/                        @platform-leads @security-architecture
+/apps/accounts-service/             @team-accounts
+/apps/payments-service/             @team-payments
+/apps/customer-portal/              @team-digital-channels

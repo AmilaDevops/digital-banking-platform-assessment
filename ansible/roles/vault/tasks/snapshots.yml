@@ -1,0 +1,42 @@
+---
+- name: Snapshot script
+  ansible.builtin.copy:
+    src: vault-snapshot.sh
+    dest: /usr/local/sbin/vault-snapshot
+    mode: "0750"
+    owner: root
+    group: vault
+
+- name: Snapshot service + timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: vault-snapshot.service
+      content: |
+        [Unit]
+        Description=Vault raft snapshot
+        [Service]
+        Type=oneshot
+        User=vault
+        EnvironmentFile=-/etc/vault.d/snapshot.env
+        ExecStart=/usr/local/sbin/vault-snapshot
+    - name: vault-snapshot.timer
+      content: |
+        [Unit]
+        Description=Vault raft snapshot every 15 minutes
+        [Timer]
+        OnCalendar=*:0/15
+        Persistent=true
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable snapshot timer
+  ansible.builtin.systemd_service:
+    name: vault-snapshot.timer
+    state: started
+    enabled: true
+    daemon_reload: true

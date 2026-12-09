@@ -1,0 +1,197 @@
+# Rendered from charts/backend-service with prod values (see ci/scripts/render-chart.sh)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: payments-good
+  namespace: payments
+  labels:
+    app.kubernetes.io/instance: payments-service
+    app.kubernetes.io/name: payments-service
+    app.kubernetes.io/version: 1.4.1
+    data-classification: confidential
+spec:
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/instance: payments-service
+              app.kubernetes.io/name: payments-service
+          topologyKey: kubernetes.io/hostname
+        weight: 100
+  automountServiceAccountToken: false
+  containers:
+  - env:
+    - name: PORT
+      value: '8080'
+    - name: DB_HOST
+      value: pg-rw.prod.dbp.bank.local
+    - name: DB_PORT
+      value: '5000'
+    - name: DB_RO_HOST
+      value: pg-ro.prod.dbp.bank.local
+    - name: DB_RO_PORT
+      value: '5001'
+    - name: DB_NAME
+      value: payments
+    - name: DB_CREDENTIALS_DIR
+      value: /var/run/secrets/db
+    - name: DB_SSLMODE
+      value: verify-full
+    envFrom:
+    - secretRef:
+        name: payments-service-config
+    image: harbor.bank.local/dbp/payments-service@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    imagePullPolicy: IfNotPresent
+    lifecycle:
+      preStop:
+        sleep:
+          seconds: 10
+    livenessProbe:
+      failureThreshold: 3
+      httpGet:
+        path: /healthz
+        port: http
+      periodSeconds: 10
+    name: app
+    ports:
+    - containerPort: 8080
+      name: http
+      protocol: TCP
+    readinessProbe:
+      failureThreshold: 2
+      httpGet:
+        path: /readyz
+        port: http
+      periodSeconds: 5
+    resources:
+      limits:
+        memory: 384Mi
+      requests:
+        cpu: 500m
+        memory: 384Mi
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - ALL
+      privileged: false
+      readOnlyRootFilesystem: true
+    startupProbe:
+      failureThreshold: 30
+      httpGet:
+        path: /healthz
+        port: http
+      periodSeconds: 2
+    volumeMounts:
+    - mountPath: /tmp
+      name: tmp
+    - mountPath: /var/run/secrets/db
+      name: db-credentials
+      readOnly: true
+  enableServiceLinks: false
+  imagePullSecrets:
+  - name: harbor-pull
+  nodeSelector:
+    workload.bank.io/service: payments
+  securityContext:
+    fsGroup: 65532
+    runAsGroup: 65532
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  serviceAccountName: payments-service
+  terminationGracePeriodSeconds: 45
+  tolerations:
+  - effect: NoSchedule
+    key: workload.bank.io/service
+    operator: Equal
+    value: payments
+  topologySpreadConstraints:
+  - labelSelector:
+      matchLabels:
+        app.kubernetes.io/instance: payments-service
+        app.kubernetes.io/name: payments-service
+    matchLabelKeys:
+    - rollouts-pod-template-hash
+    maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+  - labelSelector:
+      matchLabels:
+        app.kubernetes.io/instance: payments-service
+        app.kubernetes.io/name: payments-service
+    maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+  volumes:
+  - emptyDir:
+      sizeLimit: 64Mi
+    name: tmp
+  - name: db-credentials
+    secret:
+      defaultMode: 256
+      secretName: payments-service-db
+---
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata:
+  labels:
+    app.kubernetes.io/instance: accounts-service
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: accounts-service
+    app.kubernetes.io/part-of: digital-banking
+    app.kubernetes.io/version: 1.4.1
+    helm.sh/chart: backend-service-1.4.0
+  name: accounts-good
+  namespace: accounts
+spec:
+  host: api.bank.example
+  subroutes:
+  - action:
+      pass: accounts-service
+    location-snippets: 'proxy_cache api_cache;
+
+      proxy_cache_methods GET HEAD;
+
+      proxy_cache_valid 200 60s;
+
+      proxy_cache_lock on;
+
+      proxy_cache_use_stale error timeout updating http_502 http_503;
+
+      proxy_cache_background_update on;
+
+      proxy_no_cache $http_authorization;
+
+      proxy_cache_bypass $http_authorization;
+
+      add_header X-Cache-Status $upstream_cache_status always;
+
+      '
+    path: /api/accounts/v1/products
+    policies:
+    - name: accounts-service-rate-limit
+  - action:
+      pass: accounts-service
+    location-snippets: 'proxy_no_cache 1;
+
+      proxy_cache_bypass 1;
+
+      '
+    path: /api/accounts
+    policies:
+    - name: accounts-service-rate-limit
+  upstreams:
+  - connect-timeout: 2s
+    fail-timeout: 10s
+    keepalive: 32
+    max-fails: 3
+    name: accounts-service
+    next-upstream: error timeout
+    next-upstream-tries: 2
+    port: 80
+    read-timeout: 15s
+    service: accounts-service

@@ -1,0 +1,25 @@
+#cloud-config
+# Minimal bootstrap only: hostname + an Ansible user with SSH keys.
+# Everything else (hardening, packages, users, auditd...) is done by Ansible.
+hostname: ${hostname}
+fqdn: ${fqdn}
+prefer_fqdn_over_hostname: false
+manage_etc_hosts: true
+
+ssh_pwauth: false
+disable_root: true
+
+users:
+  - name: ${bootstrap_user}
+    gecos: Ansible automation
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+%{ for k in ssh_public_keys ~}
+      - ${k}
+%{ endfor ~}
+
+package_update: false
+package_upgrade: false

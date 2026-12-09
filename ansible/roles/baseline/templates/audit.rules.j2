@@ -1,0 +1,58 @@
+## {{ ansible_managed }}
+## Bank audit baseline - identity, privilege use, time, network config,
+## kernel modules and access to sensitive files. Immutable at the end.
+
+-D
+-b 8192
+-f 1
+
+# identity / auth config
+-w /etc/passwd -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+-w /etc/sudoers -p wa -k privilege
+-w /etc/sudoers.d/ -p wa -k privilege
+-w /etc/ssh/sshd_config -p wa -k sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd
+
+# privileged command execution
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=unset -k root_cmd
+-w /var/log/sudo.log -p wa -k sudo_log
+
+# time changes
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k time_change
+-w /etc/localtime -p wa -k time_change
+
+# network config
+-a always,exit -F arch=b64 -S sethostname,setdomainname -k network
+-w /etc/netplan/ -p wa -k network
+-w /etc/hosts -p wa -k network
+
+# kernel modules
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k modules
+
+# unsuccessful file access
+-a always,exit -F arch=b64 -S open,openat,truncate,ftruncate -F exit=-EACCES -F auid>=1000 -F auid!=unset -k access_denied
+-a always,exit -F arch=b64 -S open,openat,truncate,ftruncate -F exit=-EPERM -F auid>=1000 -F auid!=unset -k access_denied
+{% if 'vault' in group_names %}
+
+# vault data + config
+-w /etc/vault.d/ -p wa -k vault_config
+-w /opt/vault/data/ -p wa -k vault_data
+{% endif %}
+{% if 'patroni' in group_names %}
+
+# postgres / patroni config
+-w /etc/patroni/ -p wa -k pg_config
+-w /etc/pgbackrest/ -p wa -k pg_config
+{% endif %}
+{% if 'k8s_cluster' in group_names %}
+
+# kubernetes PKI + manifests
+-w /etc/kubernetes/ -p wa -k k8s_config
+-w /var/lib/kubelet/config.yaml -p wa -k k8s_config
+{% endif %}
+
+# make the ruleset immutable until reboot
+-e 2

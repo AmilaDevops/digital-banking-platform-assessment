@@ -1,0 +1,46 @@
+---
+- name: Auditd rules
+  ansible.builtin.template:
+    src: audit.rules.j2
+    dest: /etc/audit/rules.d/50-bank.rules
+    mode: "0640"
+  notify: Load audit rules
+
+- name: Auditd config (don't drop events when the disk fills - halt logging is worse for evidence)
+  ansible.builtin.lineinfile:
+    path: /etc/audit/auditd.conf
+    regexp: "^{{ item.key }} ="
+    line: "{{ item.key }} = {{ item.value }}"
+  loop:
+    - { key: max_log_file, value: "50" }
+    - { key: num_logs, value: "10" }
+    - { key: max_log_file_action, value: "ROTATE" }
+    - { key: space_left_action, value: "SYSLOG" }
+    - { key: admin_space_left_action, value: "SINGLE" }
+  notify: Restart auditd
+
+- name: Forward audit events to syslog
+  ansible.builtin.lineinfile:
+    path: /etc/audit/plugins.d/syslog.conf
+    regexp: "^active ="
+    line: "active = yes"
+  notify: Restart auditd
+
+- name: Forward syslog to the SIEM over TLS
+  ansible.builtin.template:
+    src: rsyslog-siem.conf.j2
+    dest: /etc/rsyslog.d/90-siem.conf
+    mode: "0644"
+  notify: Restart rsyslog
+
+- name: Persistent journald
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/50-persistent.conf
+    content: |
+      [Journal]
+      Storage=persistent
+      Compress=yes
+      SystemMaxUse=2G
+      ForwardToSyslog=yes
+    mode: "0644"
+  notify: Restart journald

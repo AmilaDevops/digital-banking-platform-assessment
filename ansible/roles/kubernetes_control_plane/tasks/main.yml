@@ -1,0 +1,172 @@
+---
+# kubeadm HA control plane with stacked etcd.
+#  - kube-vip (ARP) holds the API VIP across the 3 control plane nodes
+#  - API server audit logging + secrets encryption at rest
+#  - OIDC for human access, no shared admin kubeconfig handed out
+
+- name: Policy + audit directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - /etc/kubernetes/policies
+    - /var/log/kubernetes/audit
+
+- name: API server audit policy
+  ansible.builtin.copy:
+    src: audit-policy.yaml
+    dest: /etc/kubernetes/policies/audit-policy.yaml
+    mode: "0600"
+
+- name: Read secrets encryption key from Vault
+  ansible.builtin.set_fact:
+    k8s_encryption_key: >-
+      {{ lookup('community.hashi_vault.vault_kv2_get', 'kubernetes/encryption-at-rest',
+                engine_mount_point=vault_kv_mount, url=vault_addr, auth_method='jwt').secret.key }}
+  no_log: true
+
+- name: Encryption at rest config
+  ansible.builtin.template:
+    src: encryption-config.yaml.j2
+    dest: /etc/kubernetes/policies/encryption-config.yaml
+    mode: "0600"
+  no_log: true
+
+- name: Check whether this node is already part of the cluster
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: kubelet_conf
+
+- name: Kubeadm config
+  ansible.builtin.template:
+    src: kubeadm-config.yaml.j2
+    dest: /etc/kubernetes/kubeadm-config.yaml
+    mode: "0600"
+
+# kube-vip needs super-admin.conf while the very first control plane is
+# bootstrapping (admin.conf has no RBAC yet at that point), admin.conf after.
+- name: Kube-vip static pod
+  ansible.builtin.template:
+    src: kube-vip.yaml.j2
+    dest: /etc/kubernetes/manifests/kube-vip.yaml
+    mode: "0600"
+  vars:
+    kube_vip_kubeconfig: >-
+      {{ '/etc/kubernetes/super-admin.conf'
+         if (inventory_hostname == k8s_first_control_plane and not kubelet_conf.stat.exists)
+         else '/etc/kubernetes/admin.conf' }}
+
+# --- first control plane -----------------------------------------------------
+
+- name: Initialise cluster on the first control plane node
+  when:
+    - inventory_hostname == k8s_first_control_plane
+    - not kubelet_conf.stat.exists
+  block:
+    - name: Kubeadm init
+      ansible.builtin.command: >-
+        kubeadm init --config /etc/kubernetes/kubeadm-config.yaml --upload-certs
+      register: kubeadm_init
+      changed_when: true
+
+    - name: Switch kube-vip to admin.conf now that RBAC exists
+      ansible.builtin.replace:
+        path: /etc/kubernetes/manifests/kube-vip.yaml
+        regexp: "/etc/kubernetes/super-admin.conf"
+        replace: "/etc/kubernetes/admin.conf"
+
+- name: Wait for the API server behind the VIP
+  ansible.builtin.uri:
+    url: "https://{{ k8s_api_vip }}:6443/readyz"
+    validate_certs: false
+    status_code: [200, 401, 403]
+  register: api_ready
+  retries: 30
+  delay: 10
+  until: api_ready is succeeded
+  delegate_to: "{{ k8s_first_control_plane }}"
+  run_once: true
+
+# --- join tokens (generated on the first node, short TTL) --------------------
+# Only when some control plane node still has to join - keeps re-runs (and
+# the nightly drift check in --check mode) from minting tokens for nothing.
+
+- name: Does any control plane node still need to join?
+  ansible.builtin.set_fact:
+    k8s_cp_needs_join: >-
+      {{ ansible_play_hosts | map('extract', hostvars, ['kubelet_conf', 'stat', 'exists'])
+         | reject | list | length > 0 }}
+  run_once: true
+
+- name: Create join token
+  ansible.builtin.command: kubeadm token create --ttl 30m --print-join-command
+  register: join_cmd
+  delegate_to: "{{ k8s_first_control_plane }}"
+  run_once: true
+  changed_when: true
+  no_log: true
+  when: k8s_cp_needs_join | bool
+
+- name: Upload control plane certs and get certificate key
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubeadm init phase upload-certs --upload-certs --config /etc/kubernetes/kubeadm-config.yaml | tail -1
+  args:
+    executable: /bin/bash
+  register: cert_key
+  delegate_to: "{{ k8s_first_control_plane }}"
+  run_once: true
+  changed_when: true
+  no_log: true
+  when: k8s_cp_needs_join | bool
+
+# set_fact + run_once assigns the fact to every host in the play.
+- name: Expose join data to the rest of the play
+  ansible.builtin.set_fact:
+    k8s_join_token: "{{ (join_cmd.stdout.split())[join_cmd.stdout.split().index('--token') + 1] }}"
+    k8s_join_ca_hash: "{{ (join_cmd.stdout.split())[join_cmd.stdout.split().index('--discovery-token-ca-cert-hash') + 1] }}"
+    k8s_certificate_key: "{{ cert_key.stdout | trim }}"
+  run_once: true
+  no_log: true
+  when: k8s_cp_needs_join | bool
+
+# --- additional control planes -----------------------------------------------
+
+- name: Join additional control plane nodes (one at a time to protect etcd quorum)
+  when:
+    - inventory_hostname != k8s_first_control_plane
+    - not kubelet_conf.stat.exists
+  throttle: 1
+  block:
+    - name: JoinConfiguration
+      ansible.builtin.template:
+        src: kubeadm-join.yaml.j2
+        dest: /etc/kubernetes/kubeadm-join.yaml
+        mode: "0600"
+      vars:
+        control_plane: true
+      no_log: true
+
+    - name: Kubeadm join (control plane)
+      ansible.builtin.command: kubeadm join --config /etc/kubernetes/kubeadm-join.yaml
+      changed_when: true
+
+    - name: Remove join config (contains a bootstrap token)
+      ansible.builtin.file:
+        path: /etc/kubernetes/kubeadm-join.yaml
+        state: absent
+
+# admin.conf stays on the control plane nodes only (root-readable) as a
+# break-glass credential; day-to-day access is OIDC via the bastion.
+- name: Root .kube directory
+  ansible.builtin.file:
+    path: /root/.kube
+    state: directory
+    mode: "0700"
+
+- name: Root kubeconfig for break-glass use on the node itself
+  ansible.builtin.file:
+    src: /etc/kubernetes/admin.conf
+    dest: /root/.kube/config
+    state: link

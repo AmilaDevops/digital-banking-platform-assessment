@@ -1,0 +1,51 @@
+# Logs: Loki (simple scalable) on the on-prem S3-compatible object store.
+# Loki is for operations; the SIEM gets its own copy of security-relevant
+# streams from Fluent Bit (see fluent-bit values).
+deploymentMode: SimpleScalable
+loki:
+  auth_enabled: false
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        store: tsdb
+        object_store: s3
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  storage:
+    type: s3
+    bucketNames:
+      chunks: loki-chunks
+      ruler: loki-ruler
+    s3:
+      endpoint: https://objects.bank.local
+      region: dc1
+      s3ForcePathStyle: true
+      accessKeyId: ${LOKI_S3_ACCESS_KEY}
+      secretAccessKey: ${LOKI_S3_SECRET_KEY}
+  limits_config:
+    retention_period: 30d
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+write:
+  replicas: 3
+  extraArgs: [-config.expand-env=true]
+  extraEnvFrom:
+    - secretRef:
+        name: loki-s3     # ExternalSecret from Vault
+read:
+  replicas: 2
+  extraArgs: [-config.expand-env=true]
+  extraEnvFrom:
+    - secretRef:
+        name: loki-s3
+backend:
+  replicas: 2
+  extraArgs: [-config.expand-env=true]
+  extraEnvFrom:
+    - secretRef:
+        name: loki-s3
+minio:
+  enabled: false

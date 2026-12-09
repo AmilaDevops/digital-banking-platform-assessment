@@ -1,0 +1,6 @@
+---
+- name: OS baseline and hardening
+  hosts: all
+  gather_facts: true
+  roles:
+    - baseline

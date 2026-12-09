@@ -1,0 +1,42 @@
+---
+# HAProxy in front of Patroni. Health checks hit the Patroni REST API, so
+# HAProxy always knows who the leader is - no DNS changes, no VIP moves on a
+# database failover. keepalived only moves the VIP if an HAProxy node dies.
+#   :5000 -> current primary (read-write)
+#   :5001 -> healthy replicas (read-only, lag-aware)
+#   :8404 -> stats / health (monitoring network only)
+
+- name: Install HAProxy
+  ansible.builtin.apt:
+    name: haproxy
+    state: present
+
+- name: Allow binding the VIP on the standby node
+  ansible.posix.sysctl:
+    name: net.ipv4.ip_nonlocal_bind
+    value: "1"
+    sysctl_file: /etc/sysctl.d/70-haproxy.conf
+    reload: true
+
+- name: HAProxy config
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/haproxy.cfg
+    mode: "0644"
+    validate: haproxy -c -f %s
+  notify: Reload haproxy
+
+- name: HAProxy running
+  ansible.builtin.systemd_service:
+    name: haproxy
+    state: started
+    enabled: true
+
+- name: VIP
+  ansible.builtin.include_role:
+    name: keepalived
+  vars:
+    keepalived_group: pg_lb
+    keepalived_vip: "{{ pg_vip }}/24"
+    keepalived_vrid: 30
+    keepalived_check_script: /usr/bin/curl -sf -o /dev/null http://127.0.0.1:8404/health

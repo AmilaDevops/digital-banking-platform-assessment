@@ -1,0 +1,12 @@
+---
+# Synchronous replication inside the primary site: a commit is only
+# acknowledged once it is on two nodes -> RPO 0 for a single node/rack loss.
+patroni_synchronous_mode: true
+patroni_synchronous_mode_strict: false # keep accepting writes if only one node is left (availability > strictness, documented trade-off)
+pgbackrest_repo1_retention_full: 5
+pgbackrest_repo2_enabled: true # Azure Blob, immutable
+vault_seal_type: azurekeyvault
+argocd_target_revision: main
+# The Azure standby cluster replicates from here.
+patroni_dr_replication_cidrs:
+  - 10.50.1.0/24

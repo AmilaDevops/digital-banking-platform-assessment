@@ -1,0 +1,194 @@
+# Build pipeline for the backend services. One definition, run per service
+# with parallel:matrix; only services whose code changed are built on MRs.
+
+.service-matrix:
+  parallel:
+    matrix:
+      - SERVICE: [accounts-service, payments-service]
+
+.service-rules:
+  rules:
+    # release tag "<service>/vX.Y.Z" builds only that service
+    - if: $CI_COMMIT_TAG =~ /^(accounts|payments)-service\/v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: on_success
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: ["apps/$SERVICE/**/*", ".gitlab/ci/services.yml", "ci/scripts/*-image.sh"]
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: ["apps/$SERVICE/**/*", ".gitlab/ci/services.yml", "ci/scripts/*-image.sh"]
+
+.go:
+  image: harbor.bank.local/mirror-dockerhub/library/golang:1.24
+  variables:
+    GOFLAGS: -mod=mod
+    GOPROXY: https://artifactory.bank.local/api/go/go-remote
+    GOCACHE: $CI_PROJECT_DIR/.cache/go-build
+  cache:
+    key: go-$SERVICE
+    paths: [.cache/go-build]
+  before_script:
+    - cd apps/$SERVICE
+
+svc:lint:
+  stage: validate
+  extends: [.go, .service-matrix, .service-rules]
+  image: harbor.bank.local/mirror-dockerhub/golangci/golangci-lint:v2.6
+  script:
+    - test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt"; exit 1; }
+    - golangci-lint run --timeout 5m ./...
+
+svc:test:
+  stage: test
+  extends: [.go, .service-matrix, .service-rules]
+  script:
+    - go test -race -covermode=atomic -coverprofile=coverage.out ./...
+    - go tool cover -func=coverage.out | tail -1
+    - go run github.com/boumenot/gocover-cobertura@v1.3.0 < coverage.out > coverage.xml
+  coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: apps/$SERVICE/coverage.xml
+
+svc:sast:
+  stage: test
+  extends: [.service-matrix, .service-rules]
+  image: harbor.bank.local/mirror-dockerhub/semgrep/semgrep:1.140.0
+  script:
+    # rules are vendored (.semgrep/) - the runner has no internet access
+    - semgrep scan --config .semgrep/ --error --sarif --output semgrep-$SERVICE.sarif apps/$SERVICE
+  artifacts:
+    when: always
+    paths: [semgrep-*.sarif]
+
+svc:dependencies:
+  stage: test
+  extends: [.go, .service-matrix, .service-rules]
+  script:
+    # known-vulnerable code paths actually reachable from our code
+    - go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+svc:build:
+  stage: build
+  extends: [.service-matrix, .service-rules]
+  # Rootless BuildKit: no privileged pod, no docker socket on the runner.
+  image: harbor.bank.local/mirror-dockerhub/moby/buildkit:v0.25.1-rootless
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+  script:
+    - ci/scripts/build-image.sh "$SERVICE"
+  artifacts:
+    # IMAGE_REF / IMAGE_DIGEST for scan + sign (a plain file rather than a
+    # dotenv report, so the two matrix jobs' variables don't collide)
+    paths: [image-$SERVICE.env]
+
+svc:scan:
+  stage: scan
+  extends: [.service-matrix, .service-rules]
+  needs:
+    - job: svc:build
+      parallel:
+        matrix:
+          - SERVICE: [accounts-service, payments-service]
+      optional: true
+  script:
+    - source image-$SERVICE.env
+    # Fail on HIGH/CRITICAL with a fix available. Accepted risks live in
+    # .trivyignore.yaml with an owner and an expiry date - never open-ended.
+    - trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed
+        --ignorefile .trivyignore.yaml "$IMAGE_REF@$IMAGE_DIGEST"
+    - trivy image --format spdx-json --output sbom-$SERVICE.spdx.json "$IMAGE_REF@$IMAGE_DIGEST"
+  artifacts:
+    paths: [sbom-$SERVICE.spdx.json]
+    expire_in: 1 year     # SBOMs are audit evidence
+
+svc:sign:
+  stage: sign
+  extends: [.service-matrix, .vault-auth]
+  variables:
+    VAULT_ROLE: ci-sign-prod
+  rules:
+    # only protected refs can reach the signing key (Vault enforces this too)
+    - if: $CI_COMMIT_TAG =~ /^(accounts|payments)-service\/v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: ["apps/$SERVICE/**/*"]
+  needs:
+    - job: svc:build
+      parallel:
+        matrix:
+          - SERVICE: [accounts-service, payments-service]
+      optional: true
+    - job: svc:scan
+      parallel:
+        matrix:
+          - SERVICE: [accounts-service, payments-service]
+      optional: true
+  script:
+    - source image-$SERVICE.env
+    - ci/scripts/sign-image.sh "$SERVICE"
+
+# Dev and staging are deployed by Argo CD Image Updater picking up the new
+# tag. This job just waits for the rollout to finish and fails the pipeline
+# if it doesn't go healthy (so a broken deploy is visible on the commit).
+svc:verify-dev:
+  stage: deploy
+  extends: [.service-matrix]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: ["apps/$SERVICE/**/*"]
+  needs:
+    - job: svc:sign
+      parallel:
+        matrix:
+          - SERVICE: [accounts-service, payments-service]
+      optional: true
+  environment:
+    name: dev/$SERVICE
+    url: https://api.dev.bank.example
+  script:
+    - ci/scripts/wait-for-argocd.sh dev "$SERVICE" "main-${CI_COMMIT_SHORT_SHA:0:8}"
+
+svc:verify-staging:
+  stage: deploy
+  extends: [.service-matrix]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(accounts|payments)-service\/v[0-9]+\.[0-9]+\.[0-9]+$/
+  needs:
+    - job: svc:sign
+      parallel:
+        matrix:
+          - SERVICE: [accounts-service, payments-service]
+      optional: true
+  environment:
+    name: staging/$SERVICE
+    url: https://api.staging.bank.example
+  script:
+    - '[[ "$CI_COMMIT_TAG" == "$SERVICE/"* ]] || exit 0'
+    - ci/scripts/wait-for-argocd.sh staging "$SERVICE" "${CI_COMMIT_TAG#*/v}"
+
+# Production: opens a merge request that bumps tag + digest in
+# gitops/apps/<svc>/values-prod.yaml. Merging it (2 approvals via CODEOWNERS,
+# change ticket referenced) is the deployment; Argo Rollouts then runs the
+# canary with automated analysis and rolls back on its own if metrics degrade.
+svc:promote-prod:
+  stage: promote
+  extends: [.service-matrix]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(accounts|payments)-service\/v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: manual
+  needs:
+    - job: svc:verify-staging
+      parallel:
+        matrix:
+          - SERVICE: [accounts-service, payments-service]
+      optional: true
+  environment:
+    name: production/$SERVICE
+    action: prepare
+  script:
+    - '[[ "$CI_COMMIT_TAG" == "$SERVICE/"* ]] || exit 0'
+    - ci/scripts/promote-prod.sh "$SERVICE" "${CI_COMMIT_TAG#*/v}"

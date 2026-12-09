@@ -1,0 +1,26 @@
+# dr (AKS) - same image as prod (replicated Harbor -> ACR). Kept at minimum
+# replicas while idle; the DR runbook scales node pools and HPA min up.
+image:
+  repository: acrdbpproddr.azurecr.io/dbp/accounts-service
+  tag: "1.4.1"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+imagePullSecrets: []   # AKS kubelet identity has AcrPull
+
+ingress:
+  host: api.bank.example
+
+vault:
+  kubernetesAuthMount: kubernetes-dbp-dr
+
+database:
+  host: pg-rw.dr.dbp.bank.local
+  readOnlyHost: pg-ro.dr.dbp.bank.local
+  port: 5432         # Azure ILB -> Patroni leader (probe /primary)
+  readOnlyPort: 5433 # Azure ILB -> replicas (probe /replica)
+
+networkPolicy:
+  databaseCIDRs: [10.50.1.10/32]
+
+autoscaling:
+  minReplicas: 2

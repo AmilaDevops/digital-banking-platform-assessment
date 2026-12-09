@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+global(DefaultNetstreamDriverCAFile="/etc/ssl/certs/ca-certificates.crt")
+
+action(
+  type="omfwd"
+  target="{{ siem_syslog_host }}"
+  port="{{ siem_syslog_port }}"
+  protocol="tcp"
+  StreamDriver="gtls"
+  StreamDriverMode="1"
+  StreamDriverAuthMode="x509/name"
+  StreamDriverPermittedPeers="{{ siem_syslog_host }}"
+  queue.type="LinkedList"
+  queue.filename="siem_fwd"
+  queue.maxDiskSpace="1g"
+  queue.saveOnShutdown="on"
+  action.resumeRetryCount="-1"
+)

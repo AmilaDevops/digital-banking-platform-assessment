@@ -1,0 +1,56 @@
+# Digital banking platform - monorepo pipeline.
+#
+#   MR        -> validate + test + build + scan (images pushed to a scratch
+#                project, never signed, never deployable)
+#   main      -> + sign + publish main-<sha> -> Argo CD Image Updater rolls dev
+#   tag       -> <service>/vX.Y.Z: release image X.Y.Z -> staging auto,
+#                prod via promotion MR (manual, CAB-approved)
+#   schedule  -> nightly Ansible drift check, weekly image re-scan
+#
+# Runners are the on-prem Kubernetes executor (no privileged pods, no docker
+# socket). Pipelines hold NO cluster credentials: deployment is pull-based
+# (Argo CD), which removes the CI system from the prod attack surface.
+
+include:
+  - local: .gitlab/ci/templates.yml
+  - local: .gitlab/ci/validate.yml
+  - local: .gitlab/ci/services.yml
+  - local: .gitlab/ci/spa.yml
+  - local: .gitlab/ci/terraform.yml
+  - local: .gitlab/ci/ansible.yml
+
+stages:
+  - validate
+  - test
+  - build
+  - scan
+  - sign
+  - deploy
+  - promote
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+variables:
+  HARBOR: harbor.bank.local
+  HARBOR_PROJECT: dbp
+  HARBOR_SCRATCH_PROJECT: dbp-mr          # retention: 7 days, not pullable by clusters
+  CI_TOOLS_IMAGE: harbor.bank.local/platform/ci-tools:2026.11   # terraform, ansible, helm, kubeconform, kyverno, cosign, trivy, vault
+  VAULT_ADDR: https://vault.dbp.bank.local:8200
+  GIT_DEPTH: "20"
+  FF_SCRIPT_SECTIONS: "true"
+
+default:
+  image: $CI_TOOLS_IMAGE
+  tags: [dbp-k8s]
+  interruptible: true
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]

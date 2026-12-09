@@ -1,0 +1,13 @@
+# Accepted risks. Every entry needs: id, a reason, an owner in the statement,
+# and an expiry - expired entries stop suppressing automatically and the
+# pipeline goes red again. Reviewed in the monthly risk meeting.
+vulnerabilities: []
+#  - id: CVE-2026-XXXXX
+#    statement: "Not reachable: affects TLS client renegotiation, we only serve. Owner: platform-team. Risk ticket SEC-1234"
+#    expired_at: 2027-01-31
+
+misconfigurations:
+  - id: AVD-KSV-0014
+    paths: ["charts/backend-service/templates/workload.yaml"]
+    statement: "readOnlyRootFilesystem is set via values (containerSecurityContext); scanner can't see through the template. Owner: platform-team"
+    expired_at: 2027-06-30

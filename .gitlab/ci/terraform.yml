@@ -1,0 +1,100 @@
+# Terraform: plan on every MR (per stack/env), apply from main only, behind
+# protected environments. One resource_group per state so two pipelines can
+# never apply to the same env at once (on top of the backend lock).
+
+.tf:
+  variables:
+    TF_IN_AUTOMATION: "true"
+    TF_HTTP_USERNAME: gitlab-ci-token
+    TF_HTTP_PASSWORD: $CI_JOB_TOKEN
+    TF_PLUGIN_CACHE_DIR: $CI_PROJECT_DIR/.cache/terraform
+    # providers come from the Artifactory Terraform remote (network mirror)
+    TF_CLI_CONFIG_FILE: $CI_PROJECT_DIR/ci/terraformrc
+  cache:
+    key: terraform-providers
+    paths: [.cache/terraform]
+
+tf:fmt:
+  stage: validate
+  extends: [.tf, .rules-mr-and-main]
+  script:
+    - terraform fmt -check -recursive -diff terraform/
+
+tf:validate:
+  stage: validate
+  extends: [.tf, .rules-mr-and-main]
+  parallel:
+    matrix:
+      - STACK: [onprem, azure-dr, vault-config]
+  script:
+    - cd terraform/stacks/$STACK
+    - terraform init -backend=false -input=false
+    - terraform validate
+    - tflint --init && tflint --recursive --minimum-failure-severity=warning
+
+.tf-plan:
+  stage: build
+  extends: [.tf, .vault-auth]
+  id_tokens:
+    AZURE_ID_TOKEN:
+      aud: api://AzureADTokenExchange
+  resource_group: tf-$STACK-$ENV
+  script:
+    - eval "$(ci/scripts/tf-credentials.sh "$STACK" "$ENV")"
+    - scripts/tf.sh "$STACK" "$ENV" plan -out=tfplan -lock-timeout=5m
+    - scripts/tf.sh "$STACK" "$ENV" show -json tfplan | ci/scripts/tf-plan-summary.py > plan-summary.json
+  artifacts:
+    paths: [terraform/stacks/$STACK/tfplan]
+    reports:
+      terraform: plan-summary.json
+    expire_in: 7 days
+
+.tf-apply:
+  stage: deploy
+  extends: [.tf, .vault-auth]
+  id_tokens:
+    AZURE_ID_TOKEN:
+      aud: api://AzureADTokenExchange
+  resource_group: tf-$STACK-$ENV
+  script:
+    - eval "$(ci/scripts/tf-credentials.sh "$STACK" "$ENV")"
+    - scripts/tf.sh "$STACK" "$ENV" apply -input=false -lock-timeout=5m tfplan
+
+# generated per env/stack below; prod applies are manual + protected env
+tf:plan:
+  extends: .tf-plan
+  parallel:
+    matrix:
+      - {STACK: onprem, ENV: [dev, staging, prod]}
+      - {STACK: vault-config, ENV: [dev, staging, prod]}
+      - {STACK: azure-dr, ENV: [prod]}
+  variables:
+    VAULT_ROLE: ci-terraform-$ENV
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: ["terraform/**/*"]
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: ["terraform/**/*"]
+
+tf:apply:
+  extends: .tf-apply
+  parallel:
+    matrix:
+      - {STACK: onprem, ENV: [dev, staging, prod]}
+      - {STACK: vault-config, ENV: [dev, staging, prod]}
+      - {STACK: azure-dr, ENV: [prod]}
+  variables:
+    VAULT_ROLE: ci-terraform-$ENV
+  needs:
+    - job: tf:plan
+      parallel:
+        matrix:
+          - {STACK: onprem, ENV: [dev, staging, prod]}
+          - {STACK: vault-config, ENV: [dev, staging, prod]}
+          - {STACK: azure-dr, ENV: [prod]}
+  environment:
+    name: infra/$STACK-$ENV
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: ["terraform/**/*"]
+      when: manual

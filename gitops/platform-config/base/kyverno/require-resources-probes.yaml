@@ -1,0 +1,43 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-resources-and-probes
+  annotations:
+    policies.kyverno.io/title: Requests, memory limit and probes are mandatory
+    policies.kyverno.io/category: Reliability
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: requests-and-memory-limit
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [accounts, payments]
+      validate:
+        message: "CPU/memory requests and a memory limit are required (no CPU limit needed)."
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests:
+                    cpu: "?*"
+                    memory: "?*"
+                  limits:
+                    memory: "?*"
+    - name: readiness-and-liveness
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: [accounts, payments]
+      validate:
+        message: "Readiness and liveness probes are required."
+        pattern:
+          spec:
+            containers:
+              - readinessProbe:
+                  periodSeconds: ">0"
+                livenessProbe:
+                  periodSeconds: ">0"

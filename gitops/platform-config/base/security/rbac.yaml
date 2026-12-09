@@ -1,0 +1,85 @@
+# Human access is OIDC-only (groups from the bank IdP, prefixed "oidc:").
+# Nobody gets a personal cluster-admin certificate.
+#   platform-admins    -> cluster-admin (break-glass style, every action audited)
+#   platform-operators -> read everything + restart/scale workloads
+#   app-developers     -> read-only in the business namespaces, no exec, no secrets
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-platform-admins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: Group
+    name: oidc:platform-admins
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: platform-operator
+rules:
+  - apiGroups: ["", "apps", "batch", "autoscaling", "policy", "networking.k8s.io", "argoproj.io", "monitoring.coreos.com"]
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale", "statefulsets/scale"]
+    verbs: ["update", "patch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["rollouts"]
+    verbs: ["patch"]           # promote / abort a canary
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"]           # cordon / uncordon
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oidc-platform-operators
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: platform-operator
+subjects:
+  - kind: Group
+    name: oidc:platform-operators
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: app-readonly
+rules:
+  - apiGroups: ["", "apps", "autoscaling", "policy", "argoproj.io"]
+    resources: ["pods", "pods/log", "services", "endpoints", "configmaps", "events", "deployments", "replicasets", "horizontalpodautoscalers", "poddisruptionbudgets", "rollouts", "analysisruns"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-app-developers
+  namespace: accounts
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: app-readonly
+subjects:
+  - kind: Group
+    name: oidc:app-developers
+    apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-app-developers
+  namespace: payments
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: app-readonly
+subjects:
+  - kind: Group
+    name: oidc:app-developers
+    apiGroup: rbac.authorization.k8s.io

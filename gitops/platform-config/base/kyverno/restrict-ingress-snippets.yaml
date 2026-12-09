@@ -1,0 +1,52 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-ingress-snippets
+  annotations:
+    policies.kyverno.io/title: Only whitelisted NGINX directives in snippets
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/description: >-
+      Snippets are enabled on the ingress controller because the cache needs
+      them, but raw NGINX config is a well-known injection vector (reading
+      files, proxying to arbitrary hosts, loading modules). App namespaces may
+      only use the cache-related directives the chart generates.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: vsr-snippet-allowlist
+      match:
+        any:
+          - resources:
+              kinds: [k8s.nginx.org/v1/VirtualServerRoute]
+      validate:
+        message: "Snippets may only contain proxy_cache*/proxy_no_cache/add_header X-Cache-Status directives."
+        # every line of every location-snippet must match the allow-list
+        # (RE2 has no look-ahead, so check line by line)
+        foreach:
+          - list: 'request.object.spec.subroutes[?"location-snippets"]'
+            foreach:
+              - list: 'split(element."location-snippets", `"\n"`)'
+                deny:
+                  conditions:
+                    all:
+                      - key: '{{ regex_match(''^\s*$|^\s*(proxy_cache[a-z_]*|proxy_no_cache|add_header X-Cache-Status)\s'', element) }}'
+                        operator: Equals
+                        value: false
+    - name: no-server-snippets-in-app-namespaces
+      match:
+        any:
+          - resources:
+              kinds: [k8s.nginx.org/v1/VirtualServer, k8s.nginx.org/v1/VirtualServerRoute]
+              namespaces: [accounts, payments]
+      validate:
+        message: "server-snippets / http-snippets are platform-only."
+        deny:
+          conditions:
+            any:
+              - key: "{{ request.object.spec.\"server-snippets\" || '' }}"
+                operator: NotEquals
+                value: ""
+              - key: "{{ request.object.spec.\"http-snippets\" || '' }}"
+                operator: NotEquals
+                value: ""

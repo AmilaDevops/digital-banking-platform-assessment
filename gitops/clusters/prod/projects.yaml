@@ -1,0 +1,60 @@
+# AppProjects restrict what each class of application may deploy where.
+# The "apps" project cannot create cluster-scoped resources at all and can only
+# target the business namespaces - a compromised app repo can't escalate.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Cluster add-ons owned by the platform team
+  sourceRepos:
+    - https://gitlab.bank.local/platform/bfsi-platform.git
+    - harbor.bank.local/charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: "*"
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  roles:
+    - name: platform-admins
+      groups: [platform-admins]
+      policies:
+        - p, proj:platform:platform-admins, applications, *, platform/*, allow
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: apps
+  namespace: argocd
+spec:
+  description: Digital banking business services
+  sourceRepos:
+    - https://gitlab.bank.local/platform/bfsi-platform.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: accounts
+    - server: https://kubernetes.default.svc
+      namespace: payments
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: ResourceQuota
+    - group: ""
+      kind: LimitRange
+  roles:
+    - name: app-developers
+      groups: [app-developers]
+      policies:
+        - p, proj:apps:app-developers, applications, get, apps/*, allow
+        - p, proj:apps:app-developers, applications, sync, apps/*, deny
+  syncWindows:
+    # Change freeze: no automated syncs to prod apps during business peak /
+    # month-end batch windows unless overridden by the change manager.
+    - kind: deny
+      schedule: "0 18 28-31 * *"
+      duration: 30h
+      applications: ["*"]
+      manualSync: true
+      timeZone: Asia/Colombo

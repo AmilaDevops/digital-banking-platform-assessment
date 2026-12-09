@@ -1,0 +1,23 @@
+# Only installed in dev/staging. Prod image changes go through a merge request.
+config:
+  registries:
+    - name: harbor
+      api_url: https://harbor.bank.local
+      prefix: harbor.bank.local
+      credentials: pullsecret:argocd/harbor-readonly
+      default: true
+  gitCommitUser: argocd-image-updater
+  gitCommitMail: argocd-image-updater@bank.local
+  gitCommitSigningKey: /app/config/gpg/signing.key
+  gitCommitSignOff: true
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+nodeSelector:
+  node-role.bank.io/system: "true"
+tolerations:
+  - key: node-role.bank.io/system
+    operator: Equal
+    value: "true"
+    effect: NoSchedule

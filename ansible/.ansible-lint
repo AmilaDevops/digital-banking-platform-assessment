@@ -1,0 +1,7 @@
+---
+profile: production
+exclude_paths:
+  - collections/
+  - inventories/*/hosts.yml
+skip_list:
+  - var-naming[no-role-prefix] # shared vars like pg_*/k8s_* are intentionally cross-role

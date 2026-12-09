@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+[Unit]
+Description=pgBackRest full backup
+After=patroni.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/sbin/pg-backup full

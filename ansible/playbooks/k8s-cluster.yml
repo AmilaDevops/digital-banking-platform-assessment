@@ -1,0 +1,33 @@
+---
+- name: Prepare all Kubernetes nodes
+  hosts: k8s_cluster
+  gather_facts: true
+  roles:
+    - kubernetes_node
+
+- name: Control plane
+  hosts: k8s_control_plane
+  gather_facts: true
+  pre_tasks:
+    - name: Etcd disk
+      ansible.builtin.include_role:
+        name: data_disks
+      vars:
+        data_disks:
+          - { device: /dev/sdb, mount: /var/lib/etcd, owner: root, mode: "0700" }
+  roles:
+    - kubernetes_control_plane
+
+- name: Workers
+  hosts: k8s_workers
+  gather_facts: true
+  serial: "34%" # roughly one node per pool per batch
+  roles:
+    - kubernetes_worker
+
+- name: Bootstrap CNI + Argo CD (once; skipped by the drift job)
+  hosts: k8s_control_plane[0]
+  gather_facts: false
+  tags: [bootstrap]
+  roles:
+    - k8s_bootstrap

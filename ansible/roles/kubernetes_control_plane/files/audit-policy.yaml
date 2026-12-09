@@ -1,0 +1,51 @@
+# API server audit policy.
+# - Secrets/configmaps/tokens: Metadata only (never log the payload)
+# - Writes to everything else: RequestResponse
+# - Reads by humans: Metadata
+# - Noisy system reads (health checks, leases, node status): None
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  - level: None
+    users: ["system:kube-proxy"]
+    verbs: ["watch"]
+    resources:
+      - group: ""
+        resources: ["endpoints", "services", "services/status"]
+  - level: None
+    nonResourceURLs: ["/healthz*", "/readyz*", "/livez*", "/version", "/metrics"]
+  - level: None
+    resources:
+      - group: "coordination.k8s.io"
+        resources: ["leases"]
+  - level: None
+    userGroups: ["system:nodes"]
+    verbs: ["get", "list", "watch"]
+  - level: None
+    resources:
+      - group: ""
+        resources: ["events"]
+
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["secrets", "configmaps", "serviceaccounts/token"]
+      - group: "authentication.k8s.io"
+        resources: ["tokenreviews"]
+
+  # exec/attach/port-forward into a pod is always interesting in a bank
+  - level: RequestResponse
+    resources:
+      - group: ""
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+
+  - level: RequestResponse
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+
+  - level: Metadata
+    userGroups: ["oidc:platform-admins", "oidc:platform-operators", "oidc:app-developers"]
+
+  - level: Metadata
+    omitStages: ["RequestReceived"]

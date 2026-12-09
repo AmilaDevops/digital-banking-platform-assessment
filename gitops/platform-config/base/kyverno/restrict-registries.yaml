@@ -1,0 +1,32 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    policies.kyverno.io/title: Only images from the bank's registries
+    policies.kyverno.io/category: Supply chain
+    policies.kyverno.io/description: >-
+      Every image must come from Harbor (or its ACR replica at the DR site).
+      Harbor proxy-caches upstream images, scans them, and is the only egress
+      path for container images.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: harbor-only
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+      validate:
+        message: "Images must be pulled from harbor.bank.local (or the DR ACR replica)."
+        foreach:
+          - list: "request.object.spec.[initContainers, ephemeralContainers, containers][]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ element.image }}"
+                    operator: AnyNotIn
+                    value:
+                      - "harbor.bank.local/*"
+                      - "acrdbpproddr.azurecr.io/*"

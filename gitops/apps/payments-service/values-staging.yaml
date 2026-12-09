@@ -1,0 +1,20 @@
+# staging - tag written by Argo CD Image Updater (latest released semver).
+image:
+  tag: "1.4.2"
+
+ingress:
+  host: api.staging.bank.example
+
+vault:
+  kubernetesAuthMount: kubernetes-dbp-staging
+
+database:
+  host: pg-rw.staging.dbp.bank.local
+  readOnlyHost: pg-ro.staging.dbp.bank.local
+
+networkPolicy:
+  databaseCIDRs: [10.20.30.10/32]
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 6

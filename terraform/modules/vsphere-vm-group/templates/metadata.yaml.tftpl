@@ -1,0 +1,18 @@
+instance-id: ${hostname}
+local-hostname: ${hostname}
+network:
+  version: 2
+  ethernets:
+    primary:
+      match:
+        name: "en*"
+      dhcp4: false
+      dhcp6: false
+      addresses:
+        - ${ip}/${prefix}
+      routes:
+        - to: default
+          via: ${gateway}
+      nameservers:
+        addresses: [${join(", ", dns_servers)}]
+        search: [${dns_search}]

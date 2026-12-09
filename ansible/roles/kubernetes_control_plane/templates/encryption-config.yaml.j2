@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+# secretbox (XSalsa20+Poly1305) with a key held in Vault. Target state is the
+# KMS v2 provider backed by Vault Transit so the key never touches disk; that
+# needs a KMS plugin we haven't productionised yet (see docs/security.md).
+apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources:
+      - secrets
+      - configmaps
+    providers:
+      - secretbox:
+          keys:
+            - name: key-{{ k8s_encryption_key_id | default('2026-11') }}
+              secret: {{ k8s_encryption_key }}
+      - identity: {}

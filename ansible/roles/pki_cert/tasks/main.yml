@@ -1,0 +1,57 @@
+---
+- name: Cert directory
+  ansible.builtin.file:
+    path: "{{ pki_dest_dir }}"
+    state: directory
+    mode: "0750"
+    owner: root
+    group: "{{ pki_group }}"
+
+- name: Check current certificate
+  community.crypto.x509_certificate_info:
+    path: "{{ pki_dest_dir }}/{{ pki_name }}.crt"
+    valid_at:
+      renew: "+{{ pki_renew_before_days }}d"
+  register: current_cert
+  failed_when: false
+
+- name: Issue certificate from Vault PKI
+  when: current_cert.valid_at is not defined or not current_cert.valid_at.renew
+  block:
+    - name: Request certificate
+      community.hashi_vault.vault_pki_generate_certificate:
+        url: "{{ vault_addr }}"
+        auth_method: jwt
+        engine_mount_point: "{{ pki_mount }}"
+        role_name: "{{ pki_role }}"
+        common_name: "{{ pki_common_name }}"
+        alt_names: "{{ pki_alt_names }}"
+        ip_sans: "{{ pki_ip_sans }}"
+        ttl: "{{ pki_ttl }}"
+      register: issued
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Write certificate + chain
+      ansible.builtin.copy:
+        dest: "{{ pki_dest_dir }}/{{ pki_name }}.crt"
+        content: "{{ issued.data.data.certificate }}\n{{ issued.data.data.ca_chain | join('\n') }}\n"
+        owner: "{{ pki_owner }}"
+        group: "{{ pki_group }}"
+        mode: "0644"
+
+    - name: Write private key
+      ansible.builtin.copy:
+        dest: "{{ pki_dest_dir }}/{{ pki_name }}.key"
+        content: "{{ issued.data.data.private_key }}\n"
+        owner: "{{ pki_owner }}"
+        group: "{{ pki_group }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Write issuing CA
+      ansible.builtin.copy:
+        dest: "{{ pki_dest_dir }}/ca.crt"
+        content: "{{ issued.data.data.issuing_ca }}\n"
+        mode: "0644"

@@ -1,0 +1,160 @@
+# Platform components for the dev cluster. Charts are pulled from the
+# Harbor OCI mirror (nothing comes from the internet at deploy time); values
+# come from this repo: gitops/platform/<name>/values.yaml + values-dev.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - name: argocd
+            chart: argo-cd
+            version: "9.1.4"
+            namespace: argocd
+            wave: "-10"
+          - name: metallb
+            chart: metallb
+            version: "0.15.2"
+            namespace: metallb-system
+            wave: "-8"
+          - name: cert-manager
+            chart: cert-manager
+            version: "v1.19.1"
+            namespace: cert-manager
+            wave: "-8"
+          - name: external-secrets
+            chart: external-secrets
+            version: "1.1.0"
+            namespace: external-secrets
+            wave: "-8"
+          - name: kyverno
+            chart: kyverno
+            version: "3.6.1"
+            namespace: kyverno
+            wave: "-7"
+          - name: kubelet-csr-approver
+            chart: kubelet-csr-approver
+            version: "1.2.11"
+            namespace: kube-system
+            wave: "-7"
+          - name: nginx-ingress
+            chart: nginx-ingress
+            version: "2.3.1"
+            namespace: nginx-ingress
+            wave: "-6"
+          - name: kube-prometheus-stack
+            chart: kube-prometheus-stack
+            version: "79.5.0"
+            namespace: monitoring
+            wave: "-6"
+          - name: loki
+            chart: loki
+            version: "6.46.0"
+            namespace: monitoring
+            wave: "-5"
+          - name: fluent-bit
+            chart: fluent-bit
+            version: "0.54.0"
+            namespace: logging
+            wave: "-5"
+          - name: argo-rollouts
+            chart: argo-rollouts
+            version: "2.40.5"
+            namespace: argo-rollouts
+            wave: "-5"
+          - name: argocd-image-updater
+            chart: argocd-image-updater
+            version: "1.0.2"
+            namespace: argocd
+            wave: "-4"
+          - name: velero
+            chart: velero
+            version: "11.1.1"
+            namespace: velero
+            wave: "-4"
+  template:
+    metadata:
+      name: "{{ .name }}"
+      annotations:
+        argocd.argoproj.io/sync-wave: "{{ .wave }}"
+    spec:
+      project: platform
+      sources:
+        - repoURL: harbor.bank.local/charts
+          chart: "{{ .chart }}"
+          targetRevision: "{{ .version }}"
+          helm:
+            releaseName: "{{ .name }}"
+            ignoreMissingValueFiles: true
+            valueFiles:
+              - $values/gitops/platform/{{ .name }}/values.yaml
+              - $values/gitops/platform/{{ .name }}/values-dev.yaml
+        - repoURL: https://gitlab.bank.local/platform/bfsi-platform.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .namespace }}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m
+---
+# Raw manifests: namespaces, policies, MetalLB pools, issuers, secret stores...
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  project: platform
+  source:
+    repoURL: https://gitlab.bank.local/platform/bfsi-platform.git
+    targetRevision: main
+    path: gitops/platform-config/overlays/dev
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+---
+# vSphere CSI driver (vendored upstream manifests + our StorageClasses).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: vsphere-csi
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  project: platform
+  source:
+    repoURL: https://gitlab.bank.local/platform/bfsi-platform.git
+    targetRevision: main
+    path: gitops/platform/vsphere-csi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: vmware-system-csi
+  syncPolicy:
+    automated:
+      prune: false # never auto-prune the storage driver
+      selfHeal: true

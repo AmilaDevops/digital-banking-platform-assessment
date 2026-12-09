@@ -1,0 +1,25 @@
+---
+- name: Hardening sysctls
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/60-baseline.conf
+    reload: true
+  loop: "{{ baseline_sysctl | dict2items }}"
+
+- name: Blacklist unused kernel modules
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/60-baseline-blacklist.conf
+    content: |
+      # Managed by Ansible
+      {% for m in baseline_blacklisted_modules %}
+      install {{ m }} /bin/false
+      blacklist {{ m }}
+      {% endfor %}
+    mode: "0644"
+
+- name: AppArmor enabled
+  ansible.builtin.systemd_service:
+    name: apparmor
+    state: started
+    enabled: true

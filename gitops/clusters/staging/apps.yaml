@@ -1,0 +1,43 @@
+# Business applications for the staging cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - name: accounts-service
+            namespace: accounts
+          - name: payments-service
+            namespace: payments
+  template:
+    metadata:
+      name: "{{ .name }}"
+      labels:
+        app.kubernetes.io/part-of: digital-banking
+        image-updater: "enabled"
+    spec:
+      project: apps
+      source:
+        repoURL: https://gitlab.bank.local/platform/bfsi-platform.git
+        targetRevision: main
+        path: charts/backend-service
+        helm:
+          releaseName: "{{ .name }}"
+          valueFiles:
+            - ../../gitops/apps/{{ .name }}/values.yaml
+            - ../../gitops/apps/{{ .name }}/values-staging.yaml
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{ .namespace }}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+          - PruneLast=true

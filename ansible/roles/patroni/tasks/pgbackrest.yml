@@ -1,0 +1,54 @@
+---
+- name: Read pgBackRest secrets from Vault
+  ansible.builtin.set_fact:
+    pgbr_secrets: >-
+      {{ lookup('community.hashi_vault.vault_kv2_get', 'postgres/pgbackrest',
+                engine_mount_point=vault_kv_mount, url=vault_addr, auth_method='jwt').secret }}
+  no_log: true
+
+- name: PgBackRest directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+  loop:
+    - /etc/pgbackrest
+    - /var/log/pgbackrest
+    - /var/spool/pgbackrest
+
+- name: PgBackRest config
+  ansible.builtin.template:
+    src: pgbackrest.conf.j2
+    dest: /etc/pgbackrest/pgbackrest.conf
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  no_log: true
+
+- name: Backup script (runs only where it should - see script header)
+  ansible.builtin.copy:
+    src: pg-backup.sh
+    dest: /usr/local/sbin/pg-backup
+    mode: "0755"
+
+- name: Backup timers
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - pgbackrest-full.service
+    - pgbackrest-full.timer
+    - pgbackrest-diff.service
+    - pgbackrest-diff.timer
+  notify: Reload systemd
+
+- name: Enable backup timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [pgbackrest-full.timer, pgbackrest-diff.timer]

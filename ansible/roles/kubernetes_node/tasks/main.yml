@@ -1,0 +1,123 @@
+---
+# Prepares any VM to become a Kubernetes node: kernel prerequisites,
+# containerd, kubeadm/kubelet/kubectl pinned to one version.
+
+- name: Kernel modules for container networking
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+    persistent: present
+  loop: [overlay, br_netfilter]
+
+- name: Sysctls required by kubelet (protectKernelDefaults=true expects these exact values)
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/70-kubernetes.conf
+    reload: true
+  loop: "{{ sysctls | dict2items }}"
+  vars:
+    sysctls:
+      net.bridge.bridge-nf-call-iptables: 1
+      net.bridge.bridge-nf-call-ip6tables: 1
+      net.ipv4.ip_forward: 1
+      vm.overcommit_memory: 1
+      vm.panic_on_oom: 0
+      kernel.panic: 10
+      kernel.panic_on_oops: 1
+      kernel.keys.root_maxkeys: 1000000
+      kernel.keys.root_maxbytes: 25000000
+
+- name: Disable swap now
+  ansible.builtin.command: swapoff -a
+  when: ansible_swaptotal_mb | int > 0
+  changed_when: true
+
+- name: Disable swap permanently
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s.*)$'
+    replace: '# \1'
+
+# --- containerd ---------------------------------------------------------------
+
+- name: Install containerd
+  ansible.builtin.apt:
+    name: "containerd={{ containerd_version }}"
+    state: present
+    update_cache: true
+
+- name: Hold containerd version (upgrades go through the patch playbook)
+  ansible.builtin.dpkg_selections:
+    name: containerd
+    selection: hold
+
+- name: Containerd config
+  ansible.builtin.template:
+    src: containerd-config.toml.j2
+    dest: /etc/containerd/config.toml
+    mode: "0644"
+  notify: Restart containerd
+
+- name: Registry mirror directories
+  ansible.builtin.file:
+    path: "/etc/containerd/certs.d/{{ item.key }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ containerd_registry_mirrors | dict2items }}"
+
+- name: Registry mirror hosts.toml
+  ansible.builtin.copy:
+    dest: "/etc/containerd/certs.d/{{ item.key }}/hosts.toml"
+    content: |
+      # {{ ansible_managed }}
+      server = "https://{{ item.key }}"
+
+      [host."{{ item.value }}"]
+        capabilities = ["pull", "resolve"]
+        override_path = true
+        ca = "/usr/local/share/ca-certificates/bank-root-ca.crt"
+    mode: "0644"
+  loop: "{{ containerd_registry_mirrors | dict2items }}"
+  notify: Restart containerd
+
+- name: Containerd running
+  ansible.builtin.systemd_service:
+    name: containerd
+    state: started
+    enabled: true
+
+# --- kubeadm / kubelet / kubectl ---------------------------------------------
+
+- name: Kubernetes apt key
+  ansible.builtin.get_url:
+    url: "{{ k8s_apt_key_url }}"
+    dest: /etc/apt/keyrings/kubernetes.asc
+    mode: "0644"
+
+- name: Kubernetes apt repo
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] {{ k8s_apt_repo }} /"
+    filename: kubernetes
+    state: present
+
+- name: Install kubelet, kubeadm, kubectl
+  ansible.builtin.apt:
+    name:
+      - "kubelet={{ k8s_package_version }}"
+      - "kubeadm={{ k8s_package_version }}"
+      - "kubectl={{ k8s_package_version }}"
+    state: present
+    allow_change_held_packages: true
+    update_cache: true
+
+- name: Hold Kubernetes packages
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [kubelet, kubeadm, kubectl]
+
+- name: Kubelet enabled
+  ansible.builtin.systemd_service:
+    name: kubelet
+    enabled: true

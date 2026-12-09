@@ -1,0 +1,45 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: vm-node-exporter
+  namespace: monitoring
+spec:
+  staticConfigs:
+    - labels: {tier: data}
+      targets: ["10.20.30.11:9100", "10.20.30.12:9100", "10.20.30.13:9100", "10.20.30.21:9100", "10.20.30.22:9100"]
+    - labels: {tier: security}
+      targets: ["10.20.40.11:9100", "10.20.40.12:9100", "10.20.40.13:9100"]
+    - labels: {tier: dmz}
+      targets: ["10.20.10.11:9100", "10.20.10.12:9100"]
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: postgres
+  namespace: monitoring
+spec:
+  staticConfigs:
+    - labels: {job: postgres}
+      targets: ["10.20.30.11:9187", "10.20.30.12:9187", "10.20.30.13:9187"]
+    - labels: {job: patroni}
+      targets: ["10.20.30.11:8008", "10.20.30.12:8008", "10.20.30.13:8008"]
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: haproxy
+  namespace: monitoring
+spec:
+  staticConfigs:
+    - labels: {job: haproxy}
+      targets: ["10.20.30.21:8404", "10.20.30.22:8404"]
+---
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: ScrapeConfig
+metadata:
+  name: vault
+  namespace: monitoring
+spec:
+  staticConfigs:
+    - labels: {job: vault}
+      targets: ["10.20.40.11:8200", "10.20.40.12:8200", "10.20.40.13:8200"]

@@ -1,0 +1,18 @@
+# prod - changed ONLY by a promotion merge request (CI job promote:prod),
+# which needs CAB approval + 2 reviewers (CODEOWNERS). Pinned by digest.
+image:
+  tag: "1.4.1"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+ingress:
+  host: api.bank.example
+
+vault:
+  kubernetesAuthMount: kubernetes-dbp-prod
+
+database:
+  host: pg-rw.prod.dbp.bank.local
+  readOnlyHost: pg-ro.prod.dbp.bank.local
+
+networkPolicy:
+  databaseCIDRs: [10.10.30.10/32]

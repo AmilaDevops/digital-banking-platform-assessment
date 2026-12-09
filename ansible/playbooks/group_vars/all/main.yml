@@ -1,0 +1,64 @@
+---
+# Defaults shared by every environment. Per-env overrides live in
+# inventories/<env>/group_vars/all.yml.
+
+timezone: UTC
+ntp_servers:
+  - ntp1.bank.local
+  - ntp2.bank.local
+
+# Central syslog / SIEM collector (auditd + journald are forwarded here).
+siem_syslog_host: siem-collector.bank.local
+siem_syslog_port: 6514 # syslog over TLS
+
+internal_ca_cert_url: https://pki.bank.local/ca/bank-root-ca.crt
+
+harbor_registry: harbor.bank.local
+
+# HashiCorp Vault - Ansible reads secrets with community.hashi_vault using the
+# JWT the GitLab job gets from GitLab's OIDC issuer (no static tokens).
+vault_addr: "https://vault.{{ domain }}:8200"
+vault_kv_mount: "kv-dbp-{{ env }}"
+
+# Admin accounts, managed here so offboarding is a one-line change + pipeline.
+# Interactive access is via the bastion only; sudo requires the user's own
+# password (set via SSO/SSSD in real life, out of scope here).
+admin_users:
+  - name: abeykoon
+    ssh_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyAbeykoon abeykoon@bank"
+    state: present
+  - name: perera
+    ssh_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyPerera perera@bank"
+    state: present
+
+# Networks allowed to SSH into any host (bastion + ansible/CI runners).
+mgmt_cidrs:
+  - 10.0.40.0/24
+
+# Kubernetes
+k8s_version: "1.36"
+k8s_package_version: "1.36.3-1.1"
+k8s_pod_cidr: 172.16.0.0/16
+k8s_service_cidr: 172.17.0.0/16
+k8s_cluster_domain: cluster.local
+calico_version: v3.31.2
+kube_vip_version: v1.0.1
+containerd_sandbox_image: "{{ harbor_registry }}/mirror/registry.k8s.io/pause:3.10"
+
+# OIDC for kubectl - humans authenticate with the bank's IdP, never with
+# certificates or static tokens.
+k8s_oidc_issuer_url: https://sso.bank.local/realms/platform
+k8s_oidc_client_id: kubernetes
+k8s_oidc_groups_claim: groups
+
+# PostgreSQL / Patroni
+postgres_version: 17
+patroni_scope: "dbp-{{ env }}"
+
+# Who may talk to PostgreSQL: k8s node subnets (pods are SNAT'ed to the node
+# IP by Calico natOutgoing) + the DR AKS workload subnet.
+pg_app_cidrs:
+  - 10.10.20.0/23
+  - 10.20.20.0/23
+  - 10.30.20.0/23
+  - 10.50.8.0/22 # DR AKS workload subnet

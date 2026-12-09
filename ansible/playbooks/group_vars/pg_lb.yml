@@ -1,0 +1,9 @@
+---
+baseline_firewall_vrrp: true
+baseline_firewall_extra:
+  - comment: "postgres rw/ro via haproxy from app zone + vault"
+    ports: [5000, 5001]
+    src: "{{ pg_app_cidrs | default(['10.10.20.0/23']) + ['10.10.40.0/24'] }}"
+  - comment: "haproxy stats/metrics"
+    ports: [8404]
+    src: "{{ baseline_node_exporter_allowed }}"

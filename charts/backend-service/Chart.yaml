@@ -1,0 +1,12 @@
+apiVersion: v2
+name: backend-service
+description: >-
+  Generic chart for the digital banking backend services (accounts, payments).
+  One chart, one set of guard rails; each service only supplies values.
+type: application
+version: 1.4.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.33.0-0"
+maintainers:
+  - name: platform-team
+    email: platform@bank.example

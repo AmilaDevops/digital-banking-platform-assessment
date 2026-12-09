@@ -1,0 +1,40 @@
+{{- if and .Values.rollout.enabled .Values.rollout.analysis.enabled }}
+{{- $name := include "svc.name" . -}}
+{{- $a := .Values.rollout.analysis -}}
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ $name }}-canary
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    # Share of non-5xx responses served by the canary pods. "or vector(1)"
+    # treats "no traffic yet" as healthy instead of failing on NaN.
+    - name: success-rate
+      interval: {{ $a.interval }}
+      failureLimit: {{ $a.failureLimit }}
+      successCondition: result[0] >= {{ $a.successRate }}
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            (
+              sum(rate(http_requests_total{service="{{ $name }}",code!~"5..",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[2m]))
+              /
+              sum(rate(http_requests_total{service="{{ $name }}",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[2m]))
+            ) or vector(1)
+    - name: latency-p99
+      interval: {{ $a.interval }}
+      failureLimit: {{ $a.failureLimit }}
+      successCondition: result[0] < {{ $a.latencyP99Seconds }}
+      provider:
+        prometheus:
+          address: {{ $a.prometheusAddress }}
+          query: |
+            histogram_quantile(0.99,
+              sum by (le) (rate(http_request_duration_seconds_bucket{service="{{ $name }}",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[2m]))
+            ) or vector(0)
+{{- end }}

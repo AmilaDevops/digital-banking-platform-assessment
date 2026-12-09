@@ -1,0 +1,5 @@
+---
+# List of extra disks to format + mount. Device names follow the order of
+# data_disks in the terraform vm-group module (unit 1 -> sdb, unit 2 -> sdc).
+data_disks: []
+#  - { device: /dev/sdb, mount: /var/lib/etcd, fstype: xfs, owner: root, mode: "0700" }

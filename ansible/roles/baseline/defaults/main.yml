@@ -1,0 +1,74 @@
+---
+baseline_packages:
+  - auditd
+  - audispd-plugins
+  - chrony
+  - nftables
+  - rsyslog-gnutls
+  - apparmor
+  - apparmor-utils
+  - ca-certificates
+  - curl
+  - jq
+  - python3-apt
+  - prometheus-node-exporter
+
+baseline_remove_packages:
+  - telnet
+  - rsh-client
+  - talk
+  - nis
+  - avahi-daemon
+  - cups
+
+# Ports opened on top of SSH + node_exporter. Each role adds to this through
+# group_vars (baseline_firewall_extra) - the role itself never opens anything
+# it doesn't own.
+baseline_firewall_extra: []
+#   - { comment: "patroni api", ports: [8008], src: ["10.10.30.0/24"] }
+baseline_firewall_vrrp: false
+
+baseline_node_exporter_allowed:
+  - 10.10.20.0/23 # Prometheus runs in the k8s cluster (prod app zone)
+  - 10.20.20.0/23
+  - 10.30.20.0/23
+
+baseline_ssh_allow_groups: [sudo]
+baseline_ssh_client_alive_interval: 300
+baseline_login_banner: |
+  Authorised access only. Activity on this system is monitored and recorded.
+  Disconnect immediately if you are not an authorised user.
+
+# Kernel modules not needed on a server (CIS 1.1.1.x / 3.4.x).
+baseline_blacklisted_modules:
+  - cramfs
+  - freevxfs
+  - hfs
+  - hfsplus
+  - jffs2
+  - udf
+  - usb-storage
+  - dccp
+  - sctp
+  - rds
+  - tipc
+
+baseline_sysctl:
+  kernel.randomize_va_space: 2
+  kernel.kptr_restrict: 2
+  kernel.dmesg_restrict: 1
+  kernel.yama.ptrace_scope: 1
+  fs.suid_dumpable: 0
+  fs.protected_hardlinks: 1
+  fs.protected_symlinks: 1
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.tcp_syncookies: 1
+  net.ipv6.conf.all.accept_ra: 0
+  net.ipv6.conf.default.accept_ra: 0

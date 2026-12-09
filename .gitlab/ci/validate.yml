@@ -1,0 +1,48 @@
+# Repo-wide static checks. Cheap, fast, run on every MR.
+
+yamllint:
+  stage: validate
+  script:
+    - yamllint -c .yamllint.yml .
+  extends: .rules-mr-and-main
+
+shellcheck:
+  stage: validate
+  script:
+    - shellcheck ci/scripts/*.sh scripts/*.sh ansible/roles/*/files/*.sh
+  extends: .rules-mr-and-main
+
+secret-scan:
+  stage: validate
+  # Whole history on MRs into main - a secret removed in a later commit is still leaked.
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - gitleaks git --redact --verbose --report-format sarif --report-path gitleaks.sarif .
+  artifacts:
+    when: always
+    paths: [gitleaks.sarif]
+    expire_in: 30 days
+  extends: .rules-mr-and-main
+
+iac-scan:
+  stage: validate
+  # Misconfiguration scan of Terraform, Kubernetes manifests, Dockerfiles, Helm.
+  script:
+    - trivy config --exit-code 1 --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml .
+  extends: .rules-mr-and-main
+
+k8s-manifests:
+  stage: validate
+  # Render the app chart for every service x env, kustomize every
+  # platform-config overlay, schema-validate all of it (incl. CRDs) and run
+  # the Kyverno policies against it - the same policies the cluster enforces.
+  script:
+    - helm lint charts/backend-service -f gitops/apps/accounts-service/values.yaml -f gitops/apps/accounts-service/values-prod.yaml
+    - ci/scripts/validate-manifests.sh
+    - kyverno test tests/policy
+  artifacts:
+    when: on_failure
+    paths: [rendered/]
+    expire_in: 7 days
+  extends: .rules-mr-and-main

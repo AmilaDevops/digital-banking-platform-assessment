@@ -1,0 +1,32 @@
+---
+- name: Install bank internal root CA
+  ansible.builtin.get_url:
+    url: "{{ internal_ca_cert_url }}"
+    dest: /usr/local/share/ca-certificates/bank-root-ca.crt
+    mode: "0644"
+  notify: Update CA trust
+
+- name: Install baseline packages
+  ansible.builtin.apt:
+    name: "{{ baseline_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Remove unneeded packages
+  ansible.builtin.apt:
+    name: "{{ baseline_remove_packages }}"
+    state: absent
+    purge: true
+
+# Patching is done deliberately by playbooks/patch.yml in a maintenance
+# window, never by unattended-upgrades rebooting a database at 3am.
+- name: Disable unattended upgrades
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop:
+    - unattended-upgrades.service
+    - apt-daily-upgrade.timer
+  failed_when: false

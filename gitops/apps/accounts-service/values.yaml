@@ -1,0 +1,32 @@
+# accounts-service - values common to every environment.
+image:
+  repository: harbor.bank.local/dbp/accounts-service
+
+nodePool:
+  value: accounts          # node group A
+
+database:
+  vaultRole: accounts-app
+  name: accounts
+
+externalSecrets:
+  kvPath: dbp/accounts-service
+
+ingress:
+  pathPrefix: /api/accounts
+  rateLimit:
+    rate: 50r/s
+    burst: 100
+  cache:
+    enabled: true
+    paths:
+      - /api/accounts/v1/products   # public reference data only
+    ttl: 60s
+
+networkPolicy:
+  # payments-service calls accounts for balance checks
+  allowFromNamespaces:
+    - payments
+
+slo:
+  latencyThresholdSeconds: 0.3

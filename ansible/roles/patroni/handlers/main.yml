@@ -1,0 +1,22 @@
+---
+# Patroni reload re-reads config.yml; DCS-level settings (postgresql
+# parameters) are changed with `patronictl edit-config`, never by restarting.
+- name: Reload patroni
+  ansible.builtin.systemd_service:
+    name: patroni
+    state: reloaded
+
+- name: Restart etcd
+  ansible.builtin.systemd_service:
+    name: etcd
+    state: restarted
+  throttle: 1
+
+- name: Restart postgres_exporter
+  ansible.builtin.systemd_service:
+    name: prometheus-postgres-exporter
+    state: restarted
+
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true

@@ -1,0 +1,48 @@
+# {{ ansible_managed }}
+global_defs {
+  router_id {{ inventory_hostname }}
+  enable_script_security
+  script_user root
+}
+
+{% if keepalived_check_script %}
+vrrp_script chk_service {
+  script "{{ keepalived_check_script }}"
+  interval {{ keepalived_check_interval }}
+  fall 2
+  rise 2
+}
+{% endif %}
+
+vrrp_instance VI_{{ keepalived_vrid }} {
+  # Everyone starts as BACKUP with nopreempt so a recovering node doesn't
+  # steal the VIP back and cause a second blip.
+  state BACKUP
+  nopreempt
+  interface {{ keepalived_interface }}
+  virtual_router_id {{ keepalived_vrid }}
+  priority {{ 150 - groups[keepalived_group].index(inventory_hostname) * 10 }}
+  advert_int 1
+
+  unicast_src_ip {{ ansible_host }}
+  unicast_peer {
+{% for h in groups[keepalived_group] if h != inventory_hostname %}
+    {{ hostvars[h].ansible_host }}
+{% endfor %}
+  }
+
+  authentication {
+    auth_type PASS
+    auth_pass {{ keepalived_auth_pass[:8] }}
+  }
+
+  virtual_ipaddress {
+    {{ keepalived_vip }}
+  }
+{% if keepalived_check_script %}
+
+  track_script {
+    chk_service
+  }
+{% endif %}
+}

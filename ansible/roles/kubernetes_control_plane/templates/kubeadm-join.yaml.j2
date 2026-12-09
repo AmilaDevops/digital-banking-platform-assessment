@@ -1,0 +1,42 @@
+# {{ ansible_managed }}
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: JoinConfiguration
+discovery:
+  bootstrapToken:
+    apiServerEndpoint: "{{ k8s_api_vip }}:6443"
+    token: "{{ k8s_join_token }}"
+    caCertHashes:
+      - "{{ k8s_join_ca_hash }}"
+nodeRegistration:
+  name: {{ inventory_hostname }}
+  criSocket: unix:///run/containerd/containerd.sock
+  kubeletExtraArgs:
+    - name: node-ip
+      value: {{ ansible_host }}
+{% set labels = (k8s_node_labels | default({})) | combine({'topology.kubernetes.io/zone': fault_domain} if fault_domain else {}) %}
+{% if labels %}
+    - name: node-labels
+      value: "{% for k, v in labels.items() %}{{ k }}={{ v }}{{ ',' if not loop.last }}{% endfor %}"
+{% endif %}
+  taints:
+{% if control_plane | default(false) %}
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+{% else %}
+{% for t in k8s_node_taints | default([]) %}
+{% set kv, effect = t.split(':') %}
+    - key: {{ kv.split('=')[0] }}
+      value: "{{ kv.split('=')[1] }}"
+      effect: {{ effect }}
+{% endfor %}
+{% if (k8s_node_taints | default([])) | length == 0 %}
+    []
+{% endif %}
+{% endif %}
+{% if control_plane | default(false) %}
+controlPlane:
+  localAPIEndpoint:
+    advertiseAddress: {{ ansible_host }}
+    bindPort: 6443
+  certificateKey: "{{ k8s_certificate_key }}"
+{% endif %}

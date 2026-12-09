@@ -1,0 +1,26 @@
+extends: default
+ignore: |
+  charts/*/templates/
+  ansible/collections/
+  rendered/
+  **/node_modules/
+rules:
+  line-length:
+    max: 180
+    level: warning
+  document-start: disable
+  truthy:
+    allowed-values: ["true", "false", "yes", "no", "on", "off"]
+    check-keys: false
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: disable
+  braces:
+    max-spaces-inside: 1
+  brackets:
+    max-spaces-inside: 1
+  indentation:
+    spaces: consistent
+    indent-sequences: whatever
+  octal-values:
+    forbid-implicit-octal: true

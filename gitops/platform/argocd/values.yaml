@@ -1,0 +1,75 @@
+# Argo CD - HA, SSO only, read-only by default. Also used by the Ansible
+# bootstrap (roles/k8s_bootstrap) for the very first install; afterwards Argo
+# CD manages itself from this file.
+global:
+  domain: argocd.dbp.bank.local
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+
+redis-ha:
+  enabled: true
+
+controller:
+  replicas: 1          # sharded controller not needed at this cluster size
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+server:
+  replicas: 2
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+repoServer:
+  replicas: 2
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+
+applicationSet:
+  replicas: 2
+
+dex:
+  enabled: false
+
+configs:
+  params:
+    server.insecure: false
+    application.namespaces: argocd
+  cm:
+    admin.enabled: false                # no local admin; SSO only
+    exec.enabled: false                 # no web terminal into pods
+    resource.tracking.method: annotation
+    statusbadge.enabled: false
+    oidc.config: |
+      name: Bank SSO
+      issuer: https://sso.bank.local/realms/platform
+      clientID: argocd
+      clientSecret: $oidc.bank.clientSecret
+      requestedScopes: ["openid", "profile", "email", "groups"]
+  rbac:
+    policy.default: role:readonly
+    scopes: "[groups]"
+    policy.csv: |
+      g, platform-admins, role:admin
+      p, role:operator, applications, sync, */*, allow
+      p, role:operator, applications, get, */*, allow
+      g, platform-operators, role:operator
+  secret:
+    createSecret: true
+
+notifications:
+  enabled: true
+  notifiers:
+    service.teams: |
+      recipientUrls:
+        platform: $teams-platform-webhook

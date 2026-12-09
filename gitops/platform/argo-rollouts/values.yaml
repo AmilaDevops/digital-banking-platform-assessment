@@ -1,0 +1,18 @@
+controller:
+  replicas: 2
+  nodeSelector:
+    node-role.bank.io/system: "true"
+  tolerations:
+    - key: node-role.bank.io/system
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+dashboard:
+  enabled: false   # status is visible in Argo CD; no extra UI to secure
+notifications:
+  secret:
+    create: false

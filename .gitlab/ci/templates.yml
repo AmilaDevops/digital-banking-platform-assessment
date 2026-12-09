@@ -1,0 +1,20 @@
+# Shared building blocks.
+
+.vault-auth:
+  # GitLab issues a short-lived OIDC token per job; Vault trusts it only for
+  # this project and (for signing / prod) only on protected refs.
+  id_tokens:
+    VAULT_ID_TOKEN:
+      aud: https://vault.dbp.bank.local
+  before_script:
+    - export VAULT_TOKEN="$(ci/scripts/vault-login.sh "${VAULT_ROLE:?VAULT_ROLE not set}")"
+
+.rules-mr-and-main:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+.rules-protected:
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG

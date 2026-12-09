@@ -1,0 +1,86 @@
+# BGP to the two ToR switches. Addresses/ASNs are per env (overlay patches).
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: ingress
+  namespace: metallb-system
+spec:
+  addresses:
+    - 10.10.22.10/32
+  autoAssign: false        # only the ingress controller gets an address, explicitly
+---
+apiVersion: metallb.io/v1beta1
+kind: BFDProfile
+metadata:
+  name: fast-failover
+  namespace: metallb-system
+spec:
+  receiveInterval: 300
+  transmitInterval: 300
+  detectMultiplier: 3      # ~900 ms to detect a dead node
+---
+apiVersion: metallb.io/v1beta2
+kind: BGPPeer
+metadata:
+  name: tor-a
+  namespace: metallb-system
+spec:
+  myASN: 65101
+  peerASN: 65001
+  peerAddress: 10.10.20.2
+  bfdProfile: fast-failover
+  holdTime: 9s
+  passwordSecret:
+    name: bgp-auth
+  nodeSelectors:
+    - matchLabels:
+        node-role.bank.io/system: "true"
+---
+apiVersion: metallb.io/v1beta2
+kind: BGPPeer
+metadata:
+  name: tor-b
+  namespace: metallb-system
+spec:
+  myASN: 65101
+  peerASN: 65001
+  peerAddress: 10.10.20.3
+  bfdProfile: fast-failover
+  holdTime: 9s
+  passwordSecret:
+    name: bgp-auth
+  nodeSelectors:
+    - matchLabels:
+        node-role.bank.io/system: "true"
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  name: ingress
+  namespace: metallb-system
+spec:
+  ipAddressPools: [ingress]
+  aggregationLength: 32
+  nodeSelectors:
+    - matchLabels:
+        node-role.bank.io/system: "true"
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: bgp-auth
+  namespace: metallb-system
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-kv
+  target:
+    name: bgp-auth
+    template:
+      type: kubernetes.io/basic-auth
+  data:
+    - secretKey: password
+      remoteRef:
+        key: dbp/metallb-bgp
+        property: md5_password

@@ -1,0 +1,77 @@
+{{- if .Values.slo.enabled }}
+{{- $name := include "svc.name" . -}}
+{{- $budget := .Values.slo.errorBudget -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}-slo
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: {{ $name }}-slo.recording
+      rules:
+        {{- range $w := list "5m" "30m" "1h" "6h" }}
+        - record: service:http_error_ratio:rate{{ $w }}
+          labels:
+            service: {{ $name }}
+          expr: |
+            sum(rate(http_requests_total{service="{{ $name }}",code=~"5.."}[{{ $w }}]))
+            /
+            sum(rate(http_requests_total{service="{{ $name }}"}[{{ $w }}]))
+        {{- end }}
+        - record: service:http_latency_p99:rate5m
+          labels:
+            service: {{ $name }}
+          expr: |
+            histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket{service="{{ $name }}"}[5m])))
+
+    # Multi-window, multi-burn-rate alerts (Google SRE workbook): page when
+    # we'd burn the monthly budget in ~2 days, ticket when in ~5 days.
+    - name: {{ $name }}-slo.alerts
+      rules:
+        - alert: {{ $name | title | replace "-" "" }}ErrorBudgetFastBurn
+          expr: |
+            service:http_error_ratio:rate1h{service="{{ $name }}"} > (14.4 * {{ $budget }})
+            and
+            service:http_error_ratio:rate5m{service="{{ $name }}"} > (14.4 * {{ $budget }})
+          for: 2m
+          labels:
+            severity: page
+            service: {{ $name }}
+          annotations:
+            summary: "{{ $name }} is burning its error budget fast"
+            description: "5xx ratio is above 14.4x the budget for the last hour (2% of the 30-day budget per hour)."
+            runbook_url: https://gitlab.bank.local/platform/bfsi-platform/-/blob/main/docs/runbooks/slo-burn.md
+        - alert: {{ $name | title | replace "-" "" }}ErrorBudgetSlowBurn
+          expr: |
+            service:http_error_ratio:rate6h{service="{{ $name }}"} > (6 * {{ $budget }})
+            and
+            service:http_error_ratio:rate30m{service="{{ $name }}"} > (6 * {{ $budget }})
+          for: 15m
+          labels:
+            severity: ticket
+            service: {{ $name }}
+          annotations:
+            summary: "{{ $name }} error budget is burning steadily"
+            runbook_url: https://gitlab.bank.local/platform/bfsi-platform/-/blob/main/docs/runbooks/slo-burn.md
+        - alert: {{ $name | title | replace "-" "" }}HighLatency
+          expr: service:http_latency_p99:rate5m{service="{{ $name }}"} > {{ .Values.slo.latencyThresholdSeconds }}
+          for: 10m
+          labels:
+            severity: page
+            service: {{ $name }}
+          annotations:
+            summary: "{{ $name }} p99 latency above {{ .Values.slo.latencyThresholdSeconds }}s for 10m"
+        - alert: {{ $name | title | replace "-" "" }}ReplicasBelowMinimum
+          expr: |
+            kube_deployment_status_replicas_available{deployment="{{ $name }}"} < {{ .Values.autoscaling.minReplicas }}
+            or
+            sum(kube_pod_status_ready{condition="true", pod=~"{{ $name }}-.*"}) < {{ .Values.autoscaling.minReplicas }}
+          for: 5m
+          labels:
+            severity: page
+            service: {{ $name }}
+          annotations:
+            summary: "{{ $name }} has fewer ready pods than its minimum"
+{{- end }}

@@ -1,0 +1,124 @@
+# {{ ansible_managed }}
+scope: {{ patroni_scope }}
+namespace: /service/
+name: {{ inventory_hostname }}
+
+log:
+  level: INFO
+
+restapi:
+  listen: {{ ansible_host }}:8008
+  connect_address: {{ ansible_host }}:8008
+  certfile: /etc/ssl/dbp/postgres.crt
+  keyfile: /etc/ssl/dbp/postgres.key
+  cafile: /etc/ssl/dbp/ca.crt
+  # read-only endpoints (/health, /primary, /replica) stay open to HAProxy,
+  # anything that changes state needs credentials.
+  authentication:
+    username: patroni
+    password: "{{ pg_secrets.patroni_api_password }}"
+
+etcd3:
+  hosts:
+{% for h in groups['patroni'] %}
+    - {{ hostvars[h].ansible_host }}:2379
+{% endfor %}
+  protocol: https
+  cacert: /etc/ssl/dbp/ca.crt
+  cert: /etc/ssl/dbp/postgres.crt
+  key: /etc/ssl/dbp/postgres.key
+
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    # Don't promote a replica that is more than 1 MB behind - for a bank,
+    # losing acknowledged transactions is worse than a slower failover.
+    maximum_lag_on_failover: 1048576
+    synchronous_mode: {{ patroni_synchronous_mode | lower }}
+    synchronous_mode_strict: {{ patroni_synchronous_mode_strict | lower }}
+    synchronous_node_count: 1
+    failsafe_mode: true
+{% if patroni_standby_cluster | length > 0 %}
+    standby_cluster:
+      host: {{ patroni_standby_cluster.host }}
+      port: {{ patroni_standby_cluster.port }}
+      primary_slot_name: {{ patroni_standby_cluster.primary_slot_name }}
+      create_replica_methods: {{ patroni_standby_cluster.create_replica_methods | to_json }}
+{% endif %}
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+{% for k, v in postgres_parameters.items() %}
+        {{ k }}: {{ v | to_json if v is string else v }}
+{% endfor %}
+{% if patroni_standby_cluster | length == 0 %}
+    slots:
+      dr_standby:
+        type: physical
+{% endif %}
+
+  initdb:
+    - encoding: UTF8
+    - locale: C.UTF-8
+    - data-checksums
+    - waldir: {{ pg_wal_dir }}
+
+postgresql:
+  listen: "{{ ansible_host }},127.0.0.1:5432"
+  connect_address: {{ ansible_host }}:5432
+  data_dir: {{ pg_data_dir }}
+  bin_dir: {{ pg_bin_dir }}
+  pgpass: /var/lib/postgresql/.pgpass_patroni
+  authentication:
+    superuser:
+      username: postgres
+      password: "{{ pg_secrets.superuser_password }}"
+    replication:
+      username: replicator
+      password: "{{ pg_secrets.replication_password }}"
+    rewind:
+      username: rewind_user
+      password: "{{ pg_secrets.rewind_password }}"
+  create_replica_methods:
+    - pgbackrest
+    - basebackup
+  pgbackrest:
+    command: /usr/bin/pgbackrest --stanza={{ patroni_scope }} --delta restore
+    keep_data: true
+    no_params: true
+  basebackup:
+    checkpoint: fast
+  pg_hba:
+    # TLS + SCRAM everywhere, no trust, no md5.
+    - local   all          postgres                     peer
+    - local   all          all                          scram-sha-256
+    - hostssl all          all          127.0.0.1/32    scram-sha-256
+{% for h in groups['patroni'] %}
+    - hostssl replication  replicator   {{ hostvars[h].ansible_host }}/32  scram-sha-256
+    - hostssl all          rewind_user  {{ hostvars[h].ansible_host }}/32  scram-sha-256
+{% endfor %}
+{% for c in patroni_dr_replication_cidrs | default([]) %}
+    - hostssl replication  replicator   {{ c }}  scram-sha-256
+{% endfor %}
+{% for db in pg_databases %}
+{% for c in pg_app_cidrs %}
+    - hostssl {{ db.name }}  +{{ db.owner }}  {{ c }}  scram-sha-256
+{% endfor %}
+{% endfor %}
+{# HAProxy is a TCP proxy, so app connections arrive from the LB nodes #}
+{% for db in pg_databases %}
+{% for lb in groups['pg_lb'] | default([]) %}
+    - hostssl {{ db.name }}  +{{ db.owner }}  {{ hostvars[lb].ansible_host }}/32  scram-sha-256
+{% endfor %}
+{% endfor %}
+    - hostssl all          vault_admin  {{ vault_cidr | default('10.10.40.0/24') }}  scram-sha-256
+    - host    all          all          0.0.0.0/0       reject
+
+tags:
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false
+  nosync: false

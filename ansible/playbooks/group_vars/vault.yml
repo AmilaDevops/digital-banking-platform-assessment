@@ -1,0 +1,9 @@
+---
+baseline_firewall_vrrp: true
+baseline_firewall_extra:
+  - comment: "vault API - k8s nodes (ESO), CI runners, mgmt"
+    ports: [8200]
+    src: ["10.10.20.0/23", "10.20.20.0/23", "10.30.20.0/23", "10.0.40.0/24", "10.50.8.0/22"]
+  - comment: "raft cluster port between peers"
+    ports: [8201]
+    src: "{{ groups['vault'] | map('extract', hostvars, 'ansible_host') | list }}"

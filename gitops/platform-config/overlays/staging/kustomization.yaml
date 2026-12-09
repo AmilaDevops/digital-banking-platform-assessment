@@ -1,0 +1,48 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  # MetalLB: env VIP + ToR peers in this env's node VLAN
+  - target: {kind: IPAddressPool, name: ingress}
+    patch: |-
+      - op: replace
+        path: /spec/addresses
+        value: ["10.20.22.10/32"]
+  - target: {kind: BGPPeer, name: tor-a}
+    patch: |-
+      - op: replace
+        path: /spec/peerAddress
+        value: 10.20.20.2
+  - target: {kind: BGPPeer, name: tor-b}
+    patch: |-
+      - op: replace
+        path: /spec/peerAddress
+        value: 10.20.20.3
+  # Ingress host + certificate
+  - target: {kind: VirtualServer, name: api}
+    patch: |-
+      - op: replace
+        path: /spec/host
+        value: api.staging.bank.example
+  - target: {kind: Certificate, name: api-tls}
+    patch: |-
+      - op: replace
+        path: /spec/dnsNames
+        value: ["api.staging.bank.example"]
+  # Vault mounts for this cluster
+  - target: {kind: ClusterSecretStore, name: vault-kv}
+    patch: |-
+      - op: replace
+        path: /spec/provider/vault/auth/kubernetes/mountPath
+        value: kubernetes-dbp-staging
+  - target: {kind: ClusterIssuer, name: vault-pki}
+    patch: |-
+      - op: replace
+        path: /spec/vault/path
+        value: pki-int-dbp-staging/sign/k8s-ingress
+      - op: replace
+        path: /spec/vault/auth/kubernetes/mountPath
+        value: /v1/auth/kubernetes-dbp-staging
+  # VM monitoring targets live in this env's subnets
+  - path: scrape-targets.yaml

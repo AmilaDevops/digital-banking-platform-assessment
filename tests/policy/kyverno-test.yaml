@@ -1,0 +1,70 @@
+# Policy unit tests: `kyverno test tests/policy` (runs in CI, stage validate).
+# good-resources.yaml = what our chart actually renders; must pass everything.
+# bad-resources.yaml  = things the policies exist to stop; must fail.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: platform-policies
+policies:
+  - ../../gitops/platform-config/base/kyverno/restrict-registries.yaml
+  - ../../gitops/platform-config/base/kyverno/require-resources-probes.yaml
+  - ../../gitops/platform-config/base/kyverno/require-labels.yaml
+  - ../../gitops/platform-config/base/kyverno/disallow-latest-tag.yaml
+  - ../../gitops/platform-config/base/kyverno/restrict-ingress-snippets.yaml
+  - ../../gitops/platform-config/base/kyverno/restrict-service-types.yaml
+resources:
+  - good-resources.yaml
+  - bad-resources.yaml
+results:
+  # --- must pass
+  - policy: restrict-image-registries
+    rule: harbor-only
+    kind: Pod
+    resources: [payments-good]
+    result: pass
+  - policy: require-resources-and-probes
+    rule: requests-and-memory-limit
+    kind: Pod
+    resources: [payments-good]
+    result: pass
+  - policy: require-labels
+    rule: pod-labels
+    kind: Pod
+    resources: [payments-good]
+    result: pass
+  - policy: disallow-mutable-tags
+    rule: no-latest
+    kind: Pod
+    resources: [payments-good]
+    result: pass
+  - policy: restrict-ingress-snippets
+    rule: vsr-snippet-allowlist
+    kind: VirtualServerRoute
+    resources: [accounts-good]
+    result: pass
+  # --- must fail
+  - policy: restrict-ingress-snippets
+    rule: vsr-snippet-allowlist
+    kind: VirtualServerRoute
+    resources: [evil]
+    result: fail
+  - policy: restrict-service-types
+    rule: clusterip-only
+    kind: Service
+    resources: [np]
+    result: fail
+  - policy: restrict-image-registries
+    rule: harbor-only
+    kind: Pod
+    resources: [p]
+    result: fail
+  - policy: disallow-mutable-tags
+    rule: no-latest
+    kind: Pod
+    resources: [p]
+    result: fail
+  - policy: require-labels
+    rule: pod-labels
+    kind: Pod
+    resources: [p]
+    result: fail

@@ -1,0 +1,91 @@
+---
+# Joins worker nodes with the labels/taints of their pool (from the
+# terraform-generated inventory). Pools:
+#   system   -> ingress, argo, monitoring, policy engines
+#   accounts -> node group A (accounts-service only)
+#   payments -> node group B (payments-service only)
+
+- name: Check whether this node already joined
+  ansible.builtin.stat:
+    path: /etc/kubernetes/kubelet.conf
+  register: kubelet_conf
+
+- name: Does any worker in this batch still need to join?
+  ansible.builtin.set_fact:
+    k8s_workers_need_join: >-
+      {{ ansible_play_hosts | map('extract', hostvars, ['kubelet_conf', 'stat', 'exists'])
+         | reject | list | length > 0 }}
+  run_once: true
+
+- name: Create join token on the first control plane
+  ansible.builtin.command: kubeadm token create --ttl 30m --print-join-command
+  register: join_cmd
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  run_once: true
+  changed_when: true
+  no_log: true
+  when: k8s_workers_need_join | bool
+
+- name: Parse token
+  ansible.builtin.set_fact:
+    k8s_join_token: "{{ (join_cmd.stdout.split())[join_cmd.stdout.split().index('--token') + 1] }}"
+    k8s_join_ca_hash: "{{ (join_cmd.stdout.split())[join_cmd.stdout.split().index('--discovery-token-ca-cert-hash') + 1] }}"
+  run_once: true
+  no_log: true
+  when: k8s_workers_need_join | bool
+
+- name: Join
+  when: not kubelet_conf.stat.exists
+  block:
+    - name: JoinConfiguration
+      ansible.builtin.template:
+        src: ../../kubernetes_control_plane/templates/kubeadm-join.yaml.j2
+        dest: /etc/kubernetes/kubeadm-join.yaml
+        mode: "0600"
+      vars:
+        control_plane: false
+      no_log: true
+
+    - name: Kubeadm join
+      ansible.builtin.command: kubeadm join --config /etc/kubernetes/kubeadm-join.yaml
+      changed_when: true
+
+    - name: Remove join config
+      ansible.builtin.file:
+        path: /etc/kubernetes/kubeadm-join.yaml
+        state: absent
+
+# Labels/taints can drift if someone kubectl-edits a node. Re-assert them
+# from the inventory on every run (this is part of drift remediation).
+- name: Enforce pool labels
+  kubernetes.core.k8s:
+    kubeconfig: /etc/kubernetes/admin.conf
+    state: patched
+    kind: Node
+    name: "{{ inventory_hostname }}"
+    definition:
+      metadata:
+        labels: "{{ k8s_node_labels | default({}) }}"
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  when: k8s_node_labels is defined
+
+- name: Build taint objects
+  ansible.builtin.set_fact:
+    k8s_taint_objects: >-
+      {{ (k8s_taint_objects | default([])) + [{
+           'key': item.split(':')[0].split('=')[0],
+           'value': item.split(':')[0].split('=')[1],
+           'effect': item.split(':')[1] }] }}
+  loop: "{{ k8s_node_taints | default([]) }}"
+
+- name: Enforce pool taints
+  kubernetes.core.k8s:
+    kubeconfig: /etc/kubernetes/admin.conf
+    state: patched
+    kind: Node
+    name: "{{ inventory_hostname }}"
+    definition:
+      spec:
+        taints: "{{ k8s_taint_objects | default([]) }}"
+  delegate_to: "{{ groups['k8s_control_plane'][0] }}"
+  when: k8s_node_taints | default([]) | length > 0

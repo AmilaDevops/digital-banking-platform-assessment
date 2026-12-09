@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces/app-namespaces.yaml
+  - security/rbac.yaml
+  - security/secret-stores.yaml
+  - security/cluster-issuer.yaml
+  - ingress/api-virtualserver.yaml
+  - metallb/metallb.yaml
+  - monitoring/platform-rules.yaml
+  - monitoring/vm-scrape-configs.yaml
+  - kyverno

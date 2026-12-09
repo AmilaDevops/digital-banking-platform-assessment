@@ -1,0 +1,40 @@
+# Cluster state is in Git (Argo CD can rebuild it), so Velero is mainly for:
+#   - the few PVs we have (Prometheus, Loki caches) - via Kopia file backups
+#   - Secrets created at runtime (ESO-generated) to speed up a rebuild
+#   - "oops I deleted a namespace" restores
+initContainers:
+  - name: velero-plugin-for-aws
+    image: harbor.bank.local/mirror-dockerhub/velero/velero-plugin-for-aws:v1.13.0
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+deployNodeAgent: true
+configuration:
+  uploaderType: kopia
+  backupStorageLocation:
+    - name: onprem
+      provider: aws
+      bucket: velero-dbp
+      default: true
+      config:
+        region: dc1
+        s3ForcePathStyle: "true"
+        s3Url: https://objects.bank.local
+  volumeSnapshotLocation: []
+credentials:
+  useSecret: true
+  existingSecret: velero-s3     # ExternalSecret from Vault
+schedules:
+  daily:
+    schedule: "0 2 * * *"
+    template:
+      ttl: 720h
+      includedNamespaces: ["*"]
+      excludedNamespaces: [kube-system, velero]
+      defaultVolumesToFsBackup: true
+nodeAgent:
+  tolerations:
+    - operator: Exists
+metrics:
+  serviceMonitor:
+    enabled: true

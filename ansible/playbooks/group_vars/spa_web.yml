@@ -1,0 +1,5 @@
+---
+# Host firewall: HTTPS from the WAF/F5 self-IPs only.
+baseline_firewall_vrrp: true
+baseline_firewall_extra:
+  - { comment: "https from WAF", ports: [443], src: ["10.10.10.0/28"] }

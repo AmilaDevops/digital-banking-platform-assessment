@@ -1,0 +1,23 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "svc.name" . }}
+  labels:
+    {{- include "svc.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "svc.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      # keep the app's own "service" label instead of overwriting it with
+      # the k8s Service name
+      honorLabels: true
+  # canary analysis needs to tell stable and canary pods apart
+  podTargetLabels:
+    - rollouts-pod-template-hash
+    - app.kubernetes.io/version
+{{- end }}

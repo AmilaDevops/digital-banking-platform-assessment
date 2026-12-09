@@ -1,0 +1,31 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: deny-exec-into-app-pods
+  annotations:
+    policies.kyverno.io/title: No interactive access to production app pods
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/description: >-
+      kubectl exec / attach into business pods is blocked. The images are
+      distroless anyway; this also makes the intent explicit and audited.
+      Break-glass is the platform-admins group, whose every request is logged
+      at RequestResponse level by the API server audit policy.
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: block-exec
+      match:
+        any:
+          - resources:
+              kinds: [Pod/exec, Pod/attach]
+              namespaces: [accounts, payments]
+              operations: [CONNECT]
+      exclude:
+        any:
+          - subjects:
+              - kind: Group
+                name: oidc:platform-admins
+      validate:
+        message: "exec/attach into application pods is not permitted. Use logs/metrics, or raise a break-glass request."
+        deny: {}

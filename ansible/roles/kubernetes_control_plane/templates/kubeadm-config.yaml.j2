@@ -1,0 +1,148 @@
+# {{ ansible_managed }}
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint:
+  advertiseAddress: {{ ansible_host }}
+  bindPort: 6443
+nodeRegistration:
+  name: {{ inventory_hostname }}
+  criSocket: unix:///run/containerd/containerd.sock
+  kubeletExtraArgs:
+{% if fault_domain %}
+    - name: node-labels
+      value: topology.kubernetes.io/zone={{ fault_domain }}
+{% endif %}
+    - name: node-ip
+      value: {{ ansible_host }}
+  taints:
+    - key: node-role.kubernetes.io/control-plane
+      effect: NoSchedule
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+clusterName: {{ k8s_cluster_name }}
+kubernetesVersion: v{{ k8s_package_version | regex_replace('-.*$', '') }}
+controlPlaneEndpoint: "{{ k8s_api_vip }}:6443"
+imageRepository: {{ k8s_image_repository }}
+certificateValidityPeriod: 8760h0m0s
+caCertificateValidityPeriod: 87600h0m0s
+encryptionAlgorithm: ECDSA-P256
+networking:
+  podSubnet: {{ k8s_pod_cidr }}
+  serviceSubnet: {{ k8s_service_cidr }}
+  dnsDomain: {{ k8s_cluster_domain }}
+apiServer:
+  certSANs:
+    - {{ k8s_api_vip }}
+    - {{ k8s_api_fqdn }}
+  extraArgs:
+    - name: audit-log-path
+      value: /var/log/kubernetes/audit/audit.log
+    - name: audit-policy-file
+      value: /etc/kubernetes/policies/audit-policy.yaml
+    - name: audit-log-maxage
+      value: "{{ k8s_audit_log_maxage }}"
+    - name: audit-log-maxbackup
+      value: "{{ k8s_audit_log_maxbackup }}"
+    - name: audit-log-maxsize
+      value: "{{ k8s_audit_log_maxsize }}"
+    - name: encryption-provider-config
+      value: /etc/kubernetes/policies/encryption-config.yaml
+    - name: encryption-provider-config-automatic-reload
+      value: "true"
+    - name: oidc-issuer-url
+      value: {{ k8s_oidc_issuer_url }}
+    - name: oidc-client-id
+      value: {{ k8s_oidc_client_id }}
+    - name: oidc-username-claim
+      value: email
+    - name: oidc-username-prefix
+      value: "oidc:"
+    - name: oidc-groups-claim
+      value: {{ k8s_oidc_groups_claim }}
+    - name: oidc-groups-prefix
+      value: "oidc:"
+    - name: enable-admission-plugins
+      value: NodeRestriction
+    - name: profiling
+      value: "false"
+    - name: tls-min-version
+      value: VersionTLS12
+    - name: tls-cipher-suites
+      value: {{ k8s_tls_cipher_suites }}
+    - name: service-account-lookup
+      value: "true"
+  extraVolumes:
+    - name: audit-log
+      hostPath: /var/log/kubernetes/audit
+      mountPath: /var/log/kubernetes/audit
+      readOnly: false
+      pathType: DirectoryOrCreate
+    - name: policies
+      hostPath: /etc/kubernetes/policies
+      mountPath: /etc/kubernetes/policies
+      readOnly: true
+      pathType: DirectoryOrCreate
+controllerManager:
+  extraArgs:
+    - name: profiling
+      value: "false"
+    - name: terminated-pod-gc-threshold
+      value: "1000"
+    - name: bind-address
+      value: 127.0.0.1
+scheduler:
+  extraArgs:
+    - name: profiling
+      value: "false"
+    - name: bind-address
+      value: 127.0.0.1
+etcd:
+  local:
+    dataDir: /var/lib/etcd
+    extraArgs:
+      - name: quota-backend-bytes
+        value: "8589934592"
+      - name: auto-compaction-mode
+        value: periodic
+      - name: auto-compaction-retention
+        value: 8h
+      - name: listen-metrics-urls
+        value: http://127.0.0.1:2381,http://{{ ansible_host }}:2381
+---
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: systemd
+protectKernelDefaults: true
+readOnlyPort: 0
+serverTLSBootstrap: true   # serving certs approved by kubelet-csr-approver (platform app)
+rotateCertificates: true
+seccompDefault: true
+tlsMinVersion: VersionTLS12
+authentication:
+  anonymous:
+    enabled: false
+  webhook:
+    enabled: true
+authorization:
+  mode: Webhook
+eventRecordQPS: 50
+maxPods: 110
+systemReserved:
+  cpu: 500m
+  memory: 1Gi
+kubeReserved:
+  cpu: 500m
+  memory: 1Gi
+evictionHard:
+  memory.available: 500Mi
+  nodefs.available: 10%
+  imagefs.available: 15%
+# Graceful node shutdown - a reboot during patching gives pods time to drain.
+shutdownGracePeriod: 90s
+shutdownGracePeriodCriticalPods: 30s
+---
+apiVersion: kubeproxy.config.k8s.io/v1alpha1
+kind: KubeProxyConfiguration
+mode: iptables
+metricsBindAddress: 0.0.0.0:10249

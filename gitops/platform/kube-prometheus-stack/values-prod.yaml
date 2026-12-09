@@ -1,0 +1,7 @@
+kubeEtcd:
+  endpoints: [10.10.20.11, 10.10.20.12, 10.10.20.13]
+prometheus:
+  prometheusSpec:
+    externalLabels:
+      cluster: dbp-prod
+      site: dc1

@@ -1,0 +1,15 @@
+---
+# Issues a TLS cert for this host from Vault's PKI engine.
+# Short-lived (30d) and re-issued by the monthly run / drift job when it is
+# within renew_before of expiring.
+pki_mount: "pki-int-dbp-{{ env }}"
+pki_role: server
+pki_ttl: 720h
+pki_renew_before_days: 10
+pki_common_name: "{{ inventory_hostname }}.{{ domain }}"
+pki_alt_names: []
+pki_ip_sans: ["{{ ansible_host }}", "127.0.0.1"]
+pki_dest_dir: /etc/ssl/dbp
+pki_name: server
+pki_owner: root
+pki_group: root

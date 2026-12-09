@@ -1,0 +1,23 @@
+apiVersion: k8s.nginx.org/v1
+kind: VirtualServerRoute
+metadata: {name: evil, namespace: accounts}
+spec:
+  host: api.bank.example
+  upstreams: [{name: x, service: x, port: 80}]
+  subroutes:
+    - path: /api/accounts/x
+      location-snippets: |
+        proxy_cache api_cache;
+        alias /etc/;
+      action: {pass: x}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: np, namespace: payments}
+spec: {type: NodePort, ports: [{port: 80}], selector: {a: b}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: p, namespace: payments, labels: {app.kubernetes.io/name: p, data-classification: secret}}
+spec:
+  containers: [{name: c, image: "docker.io/nginx:latest"}]

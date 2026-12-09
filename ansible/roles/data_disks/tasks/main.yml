@@ -1,0 +1,39 @@
+---
+- name: Install xfsprogs
+  ansible.builtin.apt:
+    name: xfsprogs
+    state: present
+  when: data_disks | length > 0
+
+- name: Create filesystems (never reformats an existing one)
+  community.general.filesystem:
+    dev: "{{ item.device }}"
+    fstype: "{{ item.fstype | default('xfs') }}"
+    force: false
+  loop: "{{ data_disks }}"
+
+- name: Get filesystem UUIDs
+  ansible.builtin.command: "blkid -s UUID -o value {{ item.device }}"
+  loop: "{{ data_disks }}"
+  register: disk_uuids
+  changed_when: false
+
+- name: Mount by UUID (device names can shift after a reboot)
+  ansible.posix.mount:
+    path: "{{ item.0.mount }}"
+    src: "UUID={{ item.1.stdout }}"
+    fstype: "{{ item.0.fstype | default('xfs') }}"
+    opts: "{{ item.0.opts | default('defaults,noatime,nodev,nosuid') }}"
+    state: mounted
+  loop: "{{ data_disks | zip(disk_uuids.results) | list }}"
+  loop_control:
+    label: "{{ item.0.mount }}"
+
+- name: Mount point ownership
+  ansible.builtin.file:
+    path: "{{ item.mount }}"
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default(item.owner | default('root')) }}"
+    mode: "{{ item.mode | default('0755') }}"
+    state: directory
+  loop: "{{ data_disks }}"

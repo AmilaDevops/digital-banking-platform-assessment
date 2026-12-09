@@ -1,0 +1,20 @@
+---
+# Full build of an environment, in dependency order. Safe to re-run: every
+# role is idempotent, and this is exactly what the drift job runs in check mode.
+#
+#   ansible-playbook -i inventories/prod/hosts.yml playbooks/site.yml
+
+- name: Baseline
+  ansible.builtin.import_playbook: baseline.yml
+
+- name: Vault
+  ansible.builtin.import_playbook: vault.yml
+
+- name: PostgreSQL
+  ansible.builtin.import_playbook: postgres.yml
+
+- name: Kubernetes
+  ansible.builtin.import_playbook: k8s-cluster.yml
+
+- name: SPA web tier
+  ansible.builtin.import_playbook: spa-web.yml

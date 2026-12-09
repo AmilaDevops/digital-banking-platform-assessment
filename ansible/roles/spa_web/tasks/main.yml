@@ -1,0 +1,83 @@
+---
+# Static hosting for the customer SPA on NGINX, outside Kubernetes.
+# Releases are immutable directories; "current" is a symlink that the CI job
+# flips atomically (see ci/scripts/deploy-spa.sh), so a deploy or a rollback
+# is a single rename with zero downtime.
+
+- name: Install nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Cache disk
+  ansible.builtin.include_role:
+    name: data_disks
+  vars:
+    data_disks:
+      - { device: /dev/sdb, mount: /var/cache/nginx, owner: www-data, mode: "0750" }
+
+- name: Release directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: spa-deploy
+    group: www-data
+    mode: "0755"
+  loop:
+    - "{{ spa_root }}"
+    - "{{ spa_root }}/releases"
+
+- name: Deploy user (CI pushes releases with rsync over SSH, nothing else)
+  ansible.builtin.user:
+    name: spa-deploy
+    group: www-data
+    shell: /bin/bash
+    create_home: true
+
+- name: TLS certificate (the WAF re-encrypts to us)
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_name: spa
+    pki_group: www-data
+    pki_alt_names: ["{{ spa_server_name }}", "{{ inventory_hostname }}"]
+
+- name: Remove default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Global nginx hardening
+  ansible.builtin.template:
+    src: nginx-hardening.conf.j2
+    dest: /etc/nginx/conf.d/00-hardening.conf
+    mode: "0644"
+  notify: Reload nginx
+
+- name: SPA site
+  ansible.builtin.template:
+    src: spa.conf.j2
+    dest: /etc/nginx/sites-enabled/spa.conf
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Validate nginx config
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Nginx running
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: started
+    enabled: true
+
+- name: VIP
+  ansible.builtin.include_role:
+    name: keepalived
+  vars:
+    keepalived_group: spa_web
+    keepalived_vip: "{{ spa_vip }}/24"
+    keepalived_vrid: 10
+    keepalived_check_script: /usr/bin/curl -skf -o /dev/null https://127.0.0.1/healthz
+  when: groups['spa_web'] | length > 1

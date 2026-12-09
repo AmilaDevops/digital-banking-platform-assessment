@@ -1,0 +1,127 @@
+---
+# HashiCorp Vault, 3-node Raft cluster, TLS everywhere, auto-unseal with an
+# HSM-backed key in Azure Key Vault (prod/staging). Initialisation (operator
+# init) is a deliberate, witnessed ceremony and is NOT automated - recovery
+# keys are split between 5 key custodians (3-of-5). See docs/runbooks.
+
+- name: HashiCorp apt key
+  ansible.builtin.get_url:
+    url: https://apt.releases.hashicorp.com/gpg
+    dest: /etc/apt/keyrings/hashicorp.asc
+    mode: "0644"
+
+- name: HashiCorp repo
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/hashicorp.asc] https://apt.releases.hashicorp.com {{ ansible_distribution_release }} main"
+    filename: hashicorp
+    state: present
+
+- name: Install vault
+  ansible.builtin.apt:
+    name: "vault={{ vault_version }}"
+    state: present
+    update_cache: true
+
+- name: Hold vault version
+  ansible.builtin.dpkg_selections:
+    name: vault
+    selection: hold
+
+- name: Raft disk
+  ansible.builtin.include_role:
+    name: data_disks
+  vars:
+    data_disks:
+      - { device: /dev/sdb, mount: /opt/vault/data, owner: vault, mode: "0700" }
+
+- name: TLS certificate
+  ansible.builtin.include_role:
+    name: pki_cert
+  vars:
+    pki_name: vault
+    pki_owner: vault
+    pki_group: vault
+    pki_dest_dir: /opt/vault/tls
+    pki_alt_names: ["{{ inventory_hostname }}", "vault.{{ domain }}"]
+    pki_ip_sans: ["{{ ansible_host }}", "{{ vault_vip }}", "127.0.0.1"]
+
+- name: Directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: vault
+    group: vault
+    mode: "0750"
+  loop:
+    - /var/log/vault
+    - "{{ vault_snapshot_dir }}"
+
+- name: Vault config
+  ansible.builtin.template:
+    src: vault.hcl.j2
+    dest: /etc/vault.d/vault.hcl
+    owner: vault
+    group: vault
+    mode: "0640"
+  notify: Restart vault
+
+- name: Azure credentials for auto-unseal
+  ansible.builtin.template:
+    src: vault.env.j2
+    dest: /etc/vault.d/vault.env
+    owner: vault
+    group: vault
+    mode: "0600"
+  when: vault_seal_type == 'azurekeyvault'
+  no_log: true
+  notify: Restart vault
+
+- name: Disable core dumps and swap for vault (key material in memory)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/vault.service.d/10-hardening.conf
+    content: |
+      [Service]
+      LimitCORE=0
+      LimitMEMLOCK=infinity
+      EnvironmentFile=-/etc/vault.d/vault.env
+    mode: "0644"
+  notify: Restart vault
+
+- name: Vault running
+  ansible.builtin.systemd_service:
+    name: vault
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Audit log rotation (vault reopens the file on SIGHUP)
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/vault-audit
+    content: |
+      {{ vault_audit_log }} {
+        daily
+        rotate 30
+        compress
+        delaycompress
+        missingok
+        notifempty
+        postrotate
+          /bin/systemctl reload vault >/dev/null 2>&1 || true
+        endscript
+      }
+    mode: "0644"
+
+- name: Raft snapshot job (every 15 min, shipped to the DR blob container)
+  ansible.builtin.include_tasks: snapshots.yml
+
+- name: VIP for vault.{{ domain }}
+  ansible.builtin.include_role:
+    name: keepalived
+  vars:
+    keepalived_group: vault
+    keepalived_vip: "{{ vault_vip }}/24"
+    keepalived_vrid: 40
+    # VIP follows the active node so clients don't bounce off standbys
+    keepalived_check_script: >-
+      /usr/bin/curl -sf -o /dev/null --cacert /opt/vault/tls/ca.crt https://127.0.0.1:8200/v1/sys/health
+  when: groups['vault'] | length > 1

@@ -1,0 +1,29 @@
+---
+# Host baseline applied to every VM. Loosely follows CIS Ubuntu 24.04 Level 1
+# Server. Templates are already built from a CIS-hardened Packer image, so
+# this role is mostly about *keeping* them that way (drift remediation) and
+# adding bank-specific bits (banner, SIEM forwarding, admin users).
+
+- name: Packages
+  ansible.builtin.import_tasks: packages.yml
+  tags: [baseline, packages]
+
+- name: Time sync
+  ansible.builtin.import_tasks: time.yml
+  tags: [baseline, time]
+
+- name: Users and SSH
+  ansible.builtin.import_tasks: access.yml
+  tags: [baseline, access]
+
+- name: Kernel hardening
+  ansible.builtin.import_tasks: kernel.yml
+  tags: [baseline, kernel]
+
+- name: Audit and logging
+  ansible.builtin.import_tasks: audit.yml
+  tags: [baseline, audit]
+
+- name: Host firewall
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [baseline, firewall]

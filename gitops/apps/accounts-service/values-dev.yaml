@@ -1,0 +1,36 @@
+# dev - tag written by Argo CD Image Updater (newest main-<sha> build).
+image:
+  tag: main-3f9c2d1a
+
+ingress:
+  host: api.dev.bank.example
+
+vault:
+  kubernetesAuthMount: kubernetes-dbp-dev
+
+database:
+  host: pg-rw.dev.dbp.bank.local
+  readOnlyHost: pg-ro.dev.dbp.bank.local
+  port: 5432          # dev has no HAProxy pair; single node
+  readOnlyPort: 5432
+
+networkPolicy:
+  databaseCIDRs: [10.30.30.11/32]
+
+autoscaling:
+  minReplicas: 2
+  maxReplicas: 4
+
+# Small dev cluster has two nodes per pool and no racks: relax spreading.
+topologySpread:
+  zone:
+    whenUnsatisfiable: ScheduleAnyway
+
+rollout:
+  steps:
+    - setWeight: 50
+    - pause: { duration: 1m }
+    - setWeight: 100
+
+slo:
+  enabled: false

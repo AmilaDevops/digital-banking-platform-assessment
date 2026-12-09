@@ -1,0 +1,100 @@
+---
+- name: Python k8s client (for kubernetes.core modules)
+  ansible.builtin.apt:
+    name: python3-kubernetes
+    state: present
+
+- name: Install helm
+  ansible.builtin.unarchive:
+    src: "{{ helm_download_url }}"
+    dest: /usr/local/bin
+    remote_src: true
+    extra_opts: [--strip-components=1, --wildcards, "*/helm"]
+    creates: /usr/local/bin/helm
+  # checksum verified by the artifact mirror on ingest; pinned version here
+
+# --- CNI: Calico via the Tigera operator -------------------------------------
+# VXLAN overlay with Calico's own BGP disabled: MetalLB's FRR speaker owns the
+# BGP sessions to the ToR switches (both can't bind :179 on the same node).
+
+- name: Tigera operator
+  kubernetes.core.helm:
+    kubeconfig: /etc/kubernetes/admin.conf
+    name: calico
+    chart_ref: "{{ chart_registry }}/tigera-operator"
+    chart_version: "{{ tigera_operator_chart_version }}"
+    release_namespace: tigera-operator
+    create_namespace: true
+    wait: true
+    values:
+      installation:
+        registry: "{{ harbor_registry }}/mirror-quay/"
+        calicoNetwork:
+          bgp: Disabled
+          linuxDataplane: Iptables
+          nodeAddressAutodetectionV4:
+            kubernetes: NodeInternalIP
+          ipPools:
+            - name: default-ipv4
+              cidr: "{{ k8s_pod_cidr }}"
+              encapsulation: VXLAN
+              natOutgoing: Enabled
+              blockSize: 26
+        controlPlaneTolerations:
+          - key: node-role.kubernetes.io/control-plane
+            effect: NoSchedule
+      apiServer:
+        enabled: false
+
+- name: Wait for all nodes to be Ready
+  kubernetes.core.k8s_info:
+    kubeconfig: /etc/kubernetes/admin.conf
+    kind: Node
+  register: nodes
+  until: >-
+    nodes.resources | length > 0 and
+    (nodes.resources | map(attribute='status.conditions') | map('selectattr', 'type', 'equalto', 'Ready')
+      | map('first') | map(attribute='status') | unique | list) == ['True']
+  retries: 30
+  delay: 10
+
+# --- Argo CD ------------------------------------------------------------------
+
+- name: Argo CD
+  kubernetes.core.helm:
+    kubeconfig: /etc/kubernetes/admin.conf
+    name: argocd
+    chart_ref: "{{ chart_registry }}/argo-cd"
+    chart_version: "{{ argocd_chart_version }}"
+    release_namespace: argocd
+    create_namespace: true
+    wait: true
+    # Same values file Argo CD uses to manage itself afterwards
+    values: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../gitops/platform/argocd/values.yaml') | from_yaml }}"
+
+- name: Git repo credentials for Argo CD (read-only deploy token from Vault)
+  kubernetes.core.k8s:
+    kubeconfig: /etc/kubernetes/admin.conf
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: repo-bfsi-platform
+        namespace: argocd
+        labels:
+          argocd.argoproj.io/secret-type: repository
+      stringData:
+        type: git
+        url: "{{ gitops_repo_url }}"
+        username: argocd
+        password: >-
+          {{ lookup('community.hashi_vault.vault_kv2_get', 'gitlab/argocd-deploy-token',
+                    engine_mount_point=vault_kv_mount, url=vault_addr, auth_method='jwt').secret.token }}
+  no_log: true
+
+- name: Root app-of-apps for this cluster
+  kubernetes.core.k8s:
+    kubeconfig: /etc/kubernetes/admin.conf
+    state: present
+    template: root-app.yaml.j2
